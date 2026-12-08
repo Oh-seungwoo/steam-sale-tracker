@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Steam Sale Tracker</title>
+    <link rel="stylesheet" href="dashboard.css" />
+  </head>
+  <body>
+    <header class="top-bar">
+      <h1 class="logo">Steam Sale Tracker</h1>
+      <link rel="icon" type="image/png" href="../icons/icon48.png" />
+      <div class="filter-controls">
+        <div class="search-box">
+          <input
+            type="text"
+            id="searchInput"
+            class="search-input"
+            placeholder="게임명 검색..."
+            aria-label="게임명 검색"
+            autocomplete="off"
+          />
+          <button
+            type="button"
+            id="clearSearchBtn"
+            class="clear-search-btn hidden"
+            aria-label="검색어 지우기"
+          >
+            ✕
+          </button>
+        </div>
+
+        <select id="sortSelect" class="sort-select" aria-label="정렬 기준 선택">
+          <option value="default">기본순 (추천순)</option>
+          <option value="discount-desc">할인율 높은순</option>
+          <option value="price-asc">할인가 낮은순</option>
+          <option value="price-desc">할인가 높은순</option>
+          <option value="name-asc">이름순 (가나다/ABC)</option>
+        </select>
+      </div>
+
+      <div class="controls">
+        <button type="button" id="refreshBtn" class="btn">새로고침</button>
+        <button type="button" id="openOptionsBtn" class="btn">설정</button>
+      </div>
+    </header>
+
+    <section id="apiKeyBanner" class="banner hidden" role="alert">
+      <span
+        >ITAD API 키가 설정되지 않았습니다. 가격 변동 그래프를 보려면 먼저 API
+        키를 입력해 주세요.</span
+      >
+      <button type="button" id="bannerOptionsBtn" class="btn primary">
+        API 키 설정하기
+      </button>
+    </section>
+
+    <section
+      id="fallbackBanner"
+      class="banner info hidden"
+      role="status"
+    ></section>
+
+    <div id="layoutWrapper" class="layout-wrapper">
+      <main id="mainContent" class="main-content">
+        <div class="status-bar">
+          <span id="gameCountText">할인 게임을 불러오는 중입니다...</span>
+          <span id="lastUpdatedText" class="muted"></span>
+        </div>
+
+        <section id="errorBox" class="error-box hidden" role="alert">
+          <p id="errorMessage"></p>
+          <button type="button" id="retryBtn" class="btn primary">
+            다시 시도
+          </button>
+        </section>
+
+        <section id="emptySearchBox" class="empty-search-box hidden">
+          <p id="emptySearchText">검색 조건과 일치하는 게임이 없습니다.</p>
+          <button type="button" id="resetFilterBtn" class="btn">
+            검색 초기화
+          </button>
+        </section>
+
+        <section id="gamesGrid" class="games-grid" aria-live="polite"></section>
+      </main>
+
+      <aside
+        id="sidePanel"
+        class="side-panel"
+        aria-label="가격 변동 상세 정보"
+        aria-hidden="true"
+      >
+        <div class="panel-header">
+          <h2 id="panelGameTitle" class="panel-title">게임명</h2>
+          <button
+            type="button"
+            id="closePanelBtn"
+            class="btn icon-btn"
+            aria-label="사이드 패널 닫기"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div class="panel-body">
+          <div id="panelCurrencyNote" class="panel-note hidden"></div>
+
+          <div
+            id="periodFilterGroup"
+            class="period-filter-group"
+            role="group"
+            aria-label="가격 그래프 기간 선택"
+          >
+            <button
+              type="button"
+              class="period-btn"
+              data-period="3m"
+              aria-pressed="false"
+            >
+              3개월
+            </button>
+            <button
+              type="button"
+              class="period-btn"
+              data-period="6m"
+              aria-pressed="false"
+            >
+              6개월
+            </button>
+            <button
+              type="button"
+              class="period-btn"
+              data-period="1y"
+              aria-pressed="false"
+            >
+              1년
+            </button>
+            <button
+              type="button"
+              class="period-btn"
+              data-period="3y"
+              aria-pressed="false"
+            >
+              3년
+            </button>
+            <button
+              type="button"
+              class="period-btn active"
+              data-period="all"
+              aria-pressed="true"
+            >
+              전체
+            </button>
+          </div>
+
+          <div class="chart-section">
+            <div id="panelLoading" class="panel-state hidden">
+              가격 이력을 불러오는 중입니다...
+            </div>
+            <div id="panelEmpty" class="panel-state hidden"></div>
+            <div id="chartWrap" class="chart-wrap hidden">
+              <canvas id="priceChart"></canvas>
+            </div>
+          </div>
+
+          <div class="summary-card">
+            <div class="summary-row">
+              <span class="summary-label">현재가 (Steam)</span>
+              <span id="summaryCurrentPrice" class="summary-value">-</span>
+            </div>
+            <div class="summary-row">
+              <span class="summary-label">정가 (Steam)</span>
+              <span id="summaryRegularPrice" class="summary-value">-</span>
+            </div>
+            <div class="summary-row">
+              <span class="summary-label">역대 최저가 (전체)</span>
+              <span id="summaryLowestPrice" class="summary-value">-</span>
+            </div>
+            <div id="periodLowestRow" class="summary-row hidden">
+              <span id="periodLowestLabel" class="summary-label"
+                >선택 기간 최저가</span
+              >
+              <span id="summaryPeriodLowestPrice" class="summary-value">-</span>
+            </div>
+            <div class="summary-row">
+              <span class="summary-label">최저가 대비 차이</span>
+              <span id="summaryDiffPrice" class="summary-value">-</span>
+            </div>
+          </div>
+
+          <div class="panel-actions">
+            <a
+              id="steamStoreLink"
+              class="btn primary full-btn"
+              href="#"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              스팀에서 보기
+            </a>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <script src="../lib/chart.umd.min.js"></script>
+    <script src="dashboard.js"></script>
+  </body>
+</html>
