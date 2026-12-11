@@ -1,4 +1,4 @@
-// background.js - 서비스 워커 (할인 목록 + 인기 차트 + 게임 상세·인기 태그(한/영 폴백)·DLC 조회 + 가격 이력 캐싱)
+// background.js - 서비스 워커 (할인 목록 + 인기 차트 + 게임 상세·인기 태그·DLC + 타 공식 스토어 가격 비교 + 가격 이력 캐싱)
 
 const STORAGE_KEYS = {
   ITAD_API_KEY: 'itadApiKey',
@@ -7,6 +7,7 @@ const STORAGE_KEYS = {
   TOP_SELLERS_CACHE: 'steamWeeklyTopSellersCache_v1',
   APP_DETAILS_CACHE: 'steamAppDetailsCache_v3',
   TAG_LIST_CACHE: 'steamKoreanTagListCache_v3',
+  STORE_PRICES_CACHE: 'itadStorePricesCache_v1',
   ITAD_ID_MAP: 'itadIdMapCache',
   PRICE_HISTORY_CACHE: 'itadPriceHistoryCache_v2'
 };
@@ -17,6 +18,7 @@ const CACHE_TTL_MS = {
   TOP_SELLERS: 30 * 60 * 1000,         // 주간 판매 순위: 30분
   APP_DETAILS: 6 * 60 * 60 * 1000,     // 게임 상세 정보 및 DLC: 6시간
   TAG_LIST: 7 * 24 * 60 * 60 * 1000,   // 한국어·영문 태그 사전: 7일
+  STORE_PRICES: 30 * 60 * 1000,        // 타 공식 스토어 현재가 비교: 30분
   HISTORY: 12 * 60 * 60 * 1000         // 가격 이력: 12시간
 };
 
@@ -235,7 +237,6 @@ async function getKoreanTagNameMap() {
     fetchTagDictionaryByLang('koreana')
   ]);
 
-  // 영문 태그 사전을 기본으로 두고 한국어 태그 명칭으로 덮어써서 미번역 태그 누락 방지
   const mergedMap = { ...enMap, ...koMap };
 
   if (Object.keys(mergedMap).length > 0) {
@@ -364,7 +365,6 @@ async function handleGetAppDetails({ appId, forceRefresh = false } = {}) {
     ? data.dlc.map(Number).filter((id) => !Number.isNaN(id) && id > 0)
     : [];
 
-  // DLC 상세 메타데이터 및 원화 가격 조회 (최대 20건)
   const targetDlcIds = allDlcIds.slice(0, 20);
   const dlcItems = [];
 
@@ -429,7 +429,6 @@ async function handleGetAppDetails({ appId, forceRefresh = false } = {}) {
     savedAt: now
   };
 
-  // 로컬 저장소 용량 보호를 위해 최근 50개 게임만 유지
   const keys = Object.keys(detailsCache);
   if (keys.length >= 50) {
     keys.sort((a, b) => (detailsCache[a]?.savedAt || 0) - (detailsCache[b]?.savedAt || 0));
@@ -1326,7 +1325,176 @@ async function handleGetPriceHistory({ itadId = null, appId = null, forceRefresh
   }
 }
 
-// 24. 메시지 리스너
+// 24. ITAD POST /games/prices/v3 호출 헬퍼 (전체 공식 스토어 가격 비교)
+async function requestItadStorePrices(itadId, apiKey, country) {
+  const url =
+    `https://api.isthereanydeal.com/games/prices/v3` +
+    `?key=${encodeURIComponent(apiKey)}` +
+    `&country=${encodeURIComponent(country)}` +
+    `&vouchers=true`;
+
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify([itadId])
+  });
+
+  if (response.status === 401 || response.status === 403) {
+    throw new Error('ITAD API 키가 유효하지 않습니다. 설정에서 키를 확인해 주세요.');
+  }
+
+  if (response.status === 429) {
+    throw new Error('ITAD API 요청 한도를 초과했습니다. 잠시 후 다시 시도해 주세요.');
+  }
+
+  if (!response.ok) {
+    throw new Error(`타 스토어 가격 비교 조회 오류 (HTTP ${response.status})`);
+  }
+
+  const json = await response.json();
+  const gameEntry = Array.isArray(json) ? json[0] : null;
+  const rawDeals = Array.isArray(gameEntry?.deals) ? gameEntry.deals : [];
+
+  const offers = [];
+  for (const deal of rawDeals) {
+    if (!deal || !deal.price || typeof deal.price.amount !== 'number') {
+      continue;
+    }
+
+    const currency = deal.price.currency || (country === 'KR' ? 'KRW' : 'USD');
+    const rawPrice = Number(deal.price.amount);
+    const rawRegular = deal.regular && typeof deal.regular.amount === 'number'
+      ? Number(deal.regular.amount)
+      : rawPrice;
+
+    if (Number.isNaN(rawPrice)) {
+      continue;
+    }
+
+    const price = currency === 'KRW' ? Math.round(rawPrice) : Number(rawPrice.toFixed(2));
+    const regular = currency === 'KRW' ? Math.round(rawRegular) : Number(rawRegular.toFixed(2));
+    const cut = typeof deal.cut === 'number' ? deal.cut : 0;
+
+    const shopId = Number(deal.shop?.id) || 0;
+    const shopName = deal.shop?.name || '공식 스토어';
+    const isSteam = shopId === ITAD_STEAM_SHOP_ID;
+
+    const drmList = Array.isArray(deal.drm) ? deal.drm : [];
+    const drmNames = drmList
+      .map((d) => (d && d.name ? String(d.name).trim() : ''))
+      .filter(Boolean);
+
+    const isSteamKey = isSteam || drmList.some(
+      (d) => Number(d?.id) === ITAD_STEAM_SHOP_ID || String(d?.name || '').toLowerCase().includes('steam')
+    );
+
+    offers.push({
+      shopId,
+      shopName,
+      isSteam,
+      isSteamKey,
+      drmNames,
+      price,
+      regular,
+      currency,
+      cut,
+      voucher: deal.voucher ? String(deal.voucher).trim() : '',
+      flag: deal.flag || '',
+      expiry: deal.expiry || null,
+      url: deal.url || ''
+    });
+  }
+
+  offers.sort((a, b) => (a.price - b.price) || (b.cut - a.cut));
+  return offers;
+}
+
+// 25. 스팀 + 타 공식 스토어 실시간 가격 비교 핸들러
+async function handleGetStorePrices({ itadId = null, appId = null, forceRefresh = false } = {}) {
+  const apiKey = await getSavedItadApiKey();
+  if (!apiKey) {
+    const err = new Error('ITAD API 키가 설정되지 않았습니다.');
+    err.code = 'MISSING_API_KEY';
+    throw err;
+  }
+
+  let resolvedItadId = itadId;
+  if (!resolvedItadId && appId) {
+    const gameMeta = await lookupItadGameId(appId, apiKey);
+    if (gameMeta) {
+      resolvedItadId = gameMeta.id;
+    }
+  }
+
+  if (!resolvedItadId) {
+    return {
+      found: false,
+      itadId: null,
+      country: 'KR',
+      regionFallback: false,
+      offers: [],
+      savedAt: Date.now()
+    };
+  }
+
+  const stored = await chrome.storage.local.get([STORAGE_KEYS.STORE_PRICES_CACHE]);
+  const pricesCache = stored[STORAGE_KEYS.STORE_PRICES_CACHE] || {};
+  const cachedEntry = pricesCache[resolvedItadId];
+  const now = Date.now();
+
+  if (!forceRefresh && cachedEntry && (now - cachedEntry.savedAt < CACHE_TTL_MS.STORE_PRICES)) {
+    return {
+      ...cachedEntry.data,
+      fromCache: true
+    };
+  }
+
+  let country = 'KR';
+  let regionFallback = false;
+  let offers = await requestItadStorePrices(resolvedItadId, apiKey, 'KR');
+
+  if (offers.length === 0) {
+    const usOffers = await requestItadStorePrices(resolvedItadId, apiKey, 'US');
+    if (usOffers.length > 0) {
+      offers = usOffers;
+      country = 'US';
+      regionFallback = true;
+    }
+  }
+
+  const payload = {
+    found: true,
+    itadId: resolvedItadId,
+    country,
+    regionFallback,
+    offers,
+    savedAt: now
+  };
+
+  // 로컬 저장소 용량 보호를 위해 최근 80개 게임만 유지
+  const keys = Object.keys(pricesCache);
+  if (keys.length >= 80) {
+    keys.sort((a, b) => (pricesCache[a]?.savedAt || 0) - (pricesCache[b]?.savedAt || 0));
+    for (let i = 0; i <= keys.length - 80; i += 1) {
+      delete pricesCache[keys[i]];
+    }
+  }
+
+  pricesCache[resolvedItadId] = {
+    data: payload,
+    savedAt: now
+  };
+  await chrome.storage.local.set({ [STORAGE_KEYS.STORE_PRICES_CACHE]: pricesCache });
+
+  return {
+    ...payload,
+    fromCache: false
+  };
+}
+
+// 26. 메시지 리스너
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || !message.type) {
     return false;
@@ -1386,6 +1554,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.type === 'GET_PRICE_HISTORY') {
     handleGetPriceHistory({
+      itadId: message.itadId || null,
+      appId: message.appId || null,
+      forceRefresh: Boolean(message.forceRefresh)
+    })
+      .then((data) => sendResponse({ ok: true, data }))
+      .catch((error) => sendResponse({ ok: false, error: error.message, code: error.code || '' }));
+    return true;
+  }
+
+  if (message.type === 'GET_STORE_PRICES') {
+    handleGetStorePrices({
       itadId: message.itadId || null,
       appId: message.appId || null,
       forceRefresh: Boolean(message.forceRefresh)

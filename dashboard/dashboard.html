@@ -88,7 +88,7 @@
   </nav>
 
   <section id="apiKeyBanner" class="banner hidden" role="alert">
-    <span>ITAD API 키가 설정되지 않았습니다. 전체 할인 목록 확장과 가격 변동 그래프를 보려면 먼저 API 키를 입력해 주세요.</span>
+    <span>ITAD API 키가 설정되지 않았습니다. 전체 할인 목록 확장, 타 공식 스토어 가격 비교 및 가격 변동 그래프를 보려면 먼저 API 키를 입력해 주세요.</span>
     <button type="button" id="bannerOptionsBtn" class="btn primary">API 키 설정하기</button>
   </section>
 
@@ -144,7 +144,7 @@
           data-subtab="chart"
           role="tab"
           aria-selected="true"
-        >가격 추이 · 요약</button>
+        >가격 추이 · 스토어 비교</button>
         <button
           type="button"
           id="panelSubtabDetailsBtn"
@@ -172,7 +172,7 @@
           <div id="metaTagsContainer" class="tag-chips-wrap"></div>
         </div>
 
-        <!-- 하위 탭 1: 가격 추이 및 가격 요약 -->
+        <!-- 하위 탭 1: 가격 추이, 요약 및 타 공식 스토어 가격 비교 -->
         <div id="panelChartSectionWrap" class="panel-tab-content">
           <div id="panelCurrencyNote" class="panel-note hidden"></div>
 
@@ -214,6 +214,27 @@
               <span id="summaryDiffPrice" class="summary-value">-</span>
             </div>
           </div>
+
+          <!-- 타 공식 스토어 실시간 가격 비교 카드 -->
+          <section id="otherStoresSection" class="store-compare-card" aria-label="공식 스토어별 가격 비교">
+            <div class="store-compare-header">
+              <h3 class="detail-block-title">공식 스토어별 가격 비교 <span id="storeOffersCountLabel" class="muted"></span></h3>
+              <label class="store-filter-label">
+                <input type="checkbox" id="steamDrmOnlyCheckbox">
+                <span>Steam 키만 보기</span>
+              </label>
+            </div>
+
+            <div id="storePricesRegionNote" class="store-region-note hidden"></div>
+            <div id="storePricesLoading" class="panel-state compact hidden">타 공식 스토어 가격을 조회하는 중입니다...</div>
+            <div id="storePricesEmpty" class="panel-state compact hidden"></div>
+            <div id="storePricesList" class="store-offers-list"></div>
+
+            <div class="itad-attribution">
+              <span>가격 비교 데이터:</span>
+              <a href="https://isthereanydeal.com" target="_blank" rel="noopener noreferrer">IsThereAnyDeal</a>
+            </div>
+          </section>
         </div>
 
         <!-- 하위 탭 2: 스크린샷, 상세 설명, 시스템 요구사항, DLC 목록 -->

@@ -1,4 +1,4 @@
-// dashboard.js - 할인 목록 + 인기 차트 + 한글 별칭 검색 + 사이드 패널(가격 그래프 + 게임 상세/사양/스크린샷/DLC)
+// dashboard.js - 할인 목록 + 인기 차트 + 한글 별칭 검색 + 사이드 패널(가격 그래프 + 타 공식 스토어 비교 + 게임 상세/사양/스크린샷/DLC)
 
 const openOptionsBtn = document.getElementById('openOptionsBtn');
 const bannerOptionsBtn = document.getElementById('bannerOptionsBtn');
@@ -78,6 +78,14 @@ const summaryPeriodLowestPrice = document.getElementById('summaryPeriodLowestPri
 const summaryDiffPrice = document.getElementById('summaryDiffPrice');
 const steamStoreLink = document.getElementById('steamStoreLink');
 
+// 타 공식 스토어 실시간 가격 비교 DOM 요소
+const storeOffersCountLabel = document.getElementById('storeOffersCountLabel');
+const steamDrmOnlyCheckbox = document.getElementById('steamDrmOnlyCheckbox');
+const storePricesRegionNote = document.getElementById('storePricesRegionNote');
+const storePricesLoading = document.getElementById('storePricesLoading');
+const storePricesEmpty = document.getElementById('storePricesEmpty');
+const storePricesList = document.getElementById('storePricesList');
+
 // 상세 · 사양 · 스크린샷 · DLC DOM 요소
 const detailsLoadingState = document.getElementById('detailsLoadingState');
 const detailsErrorState = document.getElementById('detailsErrorState');
@@ -148,6 +156,7 @@ let selectedGameKey = null;
 let activePanelSubtab = 'chart';
 let selectedPeriod = 'all';
 let currentHistoryState = null;
+let currentStoreOffersState = null;
 let activeScreenshots = [];
 let activeScreenshotIndex = 0;
 
@@ -416,6 +425,7 @@ function closeSidePanel() {
   sidePanel.setAttribute('aria-hidden', 'true');
   selectedGameKey = null;
   currentHistoryState = null;
+  currentStoreOffersState = null;
   activeScreenshots = [];
   updateSelectedCardUI(null);
   destroyPriceChart();
@@ -601,6 +611,198 @@ function updateChartAndSummaryForPeriod() {
   renderPriceChart(filteredPoints, currency);
 }
 
+// 타 공식 스토어 실시간 가격 비교 목록 렌더링
+function renderStorePricesList() {
+  storePricesList.textContent = '';
+
+  if (!currentStoreOffersState || !Array.isArray(currentStoreOffersState.offers)) {
+    storeOffersCountLabel.textContent = '';
+    return;
+  }
+
+  const steamOnly = steamDrmOnlyCheckbox.checked;
+  const allOffers = currentStoreOffersState.offers;
+  const filteredOffers = steamOnly
+    ? allOffers.filter((offer) => offer.isSteam || offer.isSteamKey)
+    : allOffers;
+
+  if (filteredOffers.length === 0) {
+    storeOffersCountLabel.textContent = `(0 / ${allOffers.length}개)`;
+    storePricesEmpty.textContent = steamOnly
+      ? 'Steam 키(DRM)를 제공하는 공식 스토어 판매 정보가 없습니다. 필터를 해제해 다른 플랫폼 가격을 확인하세요.'
+      : '현재 등록된 공식 스토어 판매 정보가 없습니다.';
+    storePricesEmpty.classList.remove('hidden');
+    return;
+  }
+
+  storePricesEmpty.classList.add('hidden');
+  storeOffersCountLabel.textContent = steamOnly
+    ? `(${filteredOffers.length} / ${allOffers.length}개)`
+    : `(${filteredOffers.length}개 스토어)`;
+
+  const lowestPrice = filteredOffers[0].price;
+
+  for (const offer of filteredOffers) {
+    const isBest = offer.price === lowestPrice && offer.price > 0;
+
+    const item = document.createElement('a');
+    item.className = 'store-offer-item';
+    if (isBest) {
+      item.classList.add('best-offer');
+    }
+    item.href = offer.url || '#';
+    item.target = '_blank';
+    item.rel = 'noopener noreferrer';
+
+    const leftCol = document.createElement('div');
+    leftCol.className = 'store-offer-left';
+
+    const shopRow = document.createElement('div');
+    shopRow.className = 'store-shop-row';
+
+    const shopNameEl = document.createElement('span');
+    shopNameEl.className = 'store-shop-name';
+    shopNameEl.textContent = offer.shopName;
+    shopRow.appendChild(shopNameEl);
+
+    if (isBest) {
+      const bestBadge = document.createElement('span');
+      bestBadge.className = 'store-best-badge';
+      bestBadge.textContent = '최저가';
+      shopRow.appendChild(bestBadge);
+    }
+
+    if (!offer.isSteam && offer.isSteamKey) {
+      const steamKeyBadge = document.createElement('span');
+      steamKeyBadge.className = 'store-steam-badge';
+      steamKeyBadge.textContent = 'Steam 키';
+      shopRow.appendChild(steamKeyBadge);
+    }
+
+    leftCol.appendChild(shopRow);
+
+    const metaRow = document.createElement('div');
+    metaRow.className = 'store-meta-row';
+
+    const drmText = offer.drmNames && offer.drmNames.length > 0
+      ? `DRM: ${offer.drmNames.join(', ')}`
+      : (offer.isSteam ? 'DRM: Steam' : '공식 디지털 코드');
+
+    const drmSpan = document.createElement('span');
+    drmSpan.textContent = drmText;
+    metaRow.appendChild(drmSpan);
+
+    if (offer.voucher) {
+      const voucherTag = document.createElement('span');
+      voucherTag.className = 'store-voucher-tag';
+      voucherTag.textContent = `쿠폰: ${offer.voucher}`;
+      metaRow.appendChild(voucherTag);
+    }
+
+    leftCol.appendChild(metaRow);
+    item.appendChild(leftCol);
+
+    const rightCol = document.createElement('div');
+    rightCol.className = 'store-offer-right';
+
+    if (offer.cut > 0) {
+      const cutBadge = document.createElement('span');
+      cutBadge.className = 'store-offer-cut';
+      cutBadge.textContent = `-${offer.cut}%`;
+      rightCol.appendChild(cutBadge);
+    }
+
+    const pricesBox = document.createElement('div');
+    pricesBox.className = 'store-offer-prices';
+
+    if (offer.regular > offer.price) {
+      const regSpan = document.createElement('span');
+      regSpan.className = 'store-offer-regular';
+      regSpan.textContent = formatPrice(offer.regular, offer.currency);
+      pricesBox.appendChild(regSpan);
+    }
+
+    const finalSpan = document.createElement('span');
+    finalSpan.className = 'store-offer-final';
+    finalSpan.textContent = offer.price === 0 ? '무료' : formatPrice(offer.price, offer.currency);
+    pricesBox.appendChild(finalSpan);
+
+    rightCol.appendChild(pricesBox);
+    item.appendChild(rightCol);
+    storePricesList.appendChild(item);
+  }
+}
+
+// 사이드 패널용 타 공식 스토어 실시간 가격 비교 비동기 로드
+async function loadStorePricesForPanel(game, gameKey) {
+  currentStoreOffersState = null;
+  storeOffersCountLabel.textContent = '';
+  storePricesRegionNote.classList.add('hidden');
+  storePricesEmpty.classList.add('hidden');
+  storePricesList.textContent = '';
+
+  if (game.isFree) {
+    storePricesLoading.classList.add('hidden');
+    storePricesEmpty.textContent = '무료 플레이 게임입니다.';
+    storePricesEmpty.classList.remove('hidden');
+    return;
+  }
+
+  if (!game.itadId && !game.appId) {
+    storePricesLoading.classList.add('hidden');
+    storePricesEmpty.textContent = '공식 스토어 가격 비교를 지원하지 않는 항목입니다.';
+    storePricesEmpty.classList.remove('hidden');
+    return;
+  }
+
+  storePricesLoading.classList.remove('hidden');
+
+  try {
+    const response = await chrome.runtime.sendMessage({
+      type: 'GET_STORE_PRICES',
+      itadId: game.itadId || null,
+      appId: game.appId || null
+    });
+
+    if (selectedGameKey !== gameKey) {
+      return;
+    }
+
+    storePricesLoading.classList.add('hidden');
+
+    if (!response || !response.ok) {
+      if (response?.code === 'MISSING_API_KEY') {
+        storePricesEmpty.textContent = 'ITAD API 키를 설정하면 Fanatical, Humble Store 등 타 공식 스토어 가격을 함께 비교할 수 있습니다.';
+        storePricesEmpty.classList.remove('hidden');
+        return;
+      }
+      throw new Error(response?.error || '스토어 가격 비교 정보를 불러오지 못했습니다.');
+    }
+
+    const result = response.data;
+    if (!result.found || !Array.isArray(result.offers) || result.offers.length === 0) {
+      storePricesEmpty.textContent = '현재 비교 가능한 공식 스토어 가격 데이터가 없습니다.';
+      storePricesEmpty.classList.remove('hidden');
+      return;
+    }
+
+    if (result.regionFallback) {
+      storePricesRegionNote.textContent = `한국(KR) 스토어 가격 데이터가 없어 ${result.country} 기준(USD) 공식 스토어 가격을 표시합니다.`;
+      storePricesRegionNote.classList.remove('hidden');
+    }
+
+    currentStoreOffersState = result;
+    renderStorePricesList();
+  } catch (error) {
+    if (selectedGameKey !== gameKey) {
+      return;
+    }
+    storePricesLoading.classList.add('hidden');
+    storePricesEmpty.textContent = `스토어 가격 비교 조회 실패: ${error.message}`;
+    storePricesEmpty.classList.remove('hidden');
+  }
+}
+
 // 시스템 요구사항 렌더링 보조 함수
 function renderSystemRequirements(details) {
   reqGrid.textContent = '';
@@ -742,7 +944,6 @@ function renderDlcList(details) {
 
 // 사이드 패널 내 게임 상세 정보(설명, 장르, 태그, 메타크리틱, 사양, 출시일, 스크린샷, DLC) 반영
 function renderGameDetailsInPanel(details) {
-  // 1. 상단 공통 메타 요약 (출시일, 메타크리틱 점수, 장르 + 사용자 태그)
   const releaseText = details.releaseDate
     ? `출시일: ${details.releaseDate}${details.comingSoon ? ' (출시 예정)' : ''}`
     : '출시일: 미정';
@@ -784,7 +985,6 @@ function renderGameDetailsInPanel(details) {
 
   panelQuickMeta.classList.remove('hidden');
 
-  // 2. 스크린샷 갤러리
   screenshotsStrip.textContent = '';
   activeScreenshots = Array.isArray(details.screenshots) ? details.screenshots : [];
 
@@ -813,7 +1013,6 @@ function renderGameDetailsInPanel(details) {
     screenshotsSection.classList.add('hidden');
   }
 
-  // 3. 요약 설명 및 상세 설명
   const shortLines = extractCleanParagraphsFromHtml(details.shortDescription);
   detailShortDesc.textContent = shortLines.length > 0
     ? shortLines.join(' ')
@@ -841,7 +1040,6 @@ function renderGameDetailsInPanel(details) {
     detailLongDescWrap.classList.add('hidden');
   }
 
-  // 4. 지원 기능(카테고리)
   detailCategoriesList.textContent = '';
   const categories = Array.isArray(details.categories) ? details.categories : [];
   if (categories.length > 0) {
@@ -856,7 +1054,6 @@ function renderGameDetailsInPanel(details) {
     categoriesSection.classList.add('hidden');
   }
 
-  // 5. 시스템 요구사항 및 DLC 목록
   renderSystemRequirements(details);
   renderDlcList(details);
 
@@ -1007,11 +1204,12 @@ async function loadPriceHistoryForPanel(game, gameKey) {
   }
 }
 
-// 사이드 패널 열기 (가격 이력 + 게임 상세 정보 병렬 조회)
+// 사이드 패널 열기 (가격 이력 + 타 공식 스토어 가격 비교 + 게임 상세 정보 병렬 조회)
 function openSidePanelForGame(game) {
   const gameKey = getGameUniqueKey(game);
   selectedGameKey = gameKey;
   currentHistoryState = null;
+  currentStoreOffersState = null;
   updateSelectedCardUI(gameKey);
 
   layoutWrapper.classList.add('panel-open');
@@ -1056,6 +1254,7 @@ function openSidePanelForGame(game) {
   destroyPriceChart();
 
   loadPriceHistoryForPanel(game, gameKey);
+  loadStorePricesForPanel(game, gameKey);
   loadAppDetailsForPanel(game, gameKey);
 }
 
@@ -1831,9 +2030,10 @@ topSellersRegionSelect.addEventListener('change', () => {
   }
 });
 
-// 사이드 패널 하위 탭 전환 이벤트
+// 사이드 패널 하위 탭 전환 및 스토어 DRM 필터 이벤트
 panelSubtabChartBtn.addEventListener('click', () => switchPanelSubtab('chart'));
 panelSubtabDetailsBtn.addEventListener('click', () => switchPanelSubtab('details'));
+steamDrmOnlyCheckbox.addEventListener('change', renderStorePricesList);
 
 // 기간 선택 버튼 클릭 이벤트
 periodButtons.forEach((btn) => {
