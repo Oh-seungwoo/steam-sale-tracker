@@ -1,11 +1,11 @@
-// background.js - 서비스 워커 (할인 목록 + 인기 차트 + 게임 상세·인기 태그·DLC + 타 공식 스토어 가격 비교 + 가격 이력 캐싱)
+// background.js - 서비스 워커 (할인 목록 + 인기 차트 + 한글 지원 여부 + 게임 상세·인기 태그·DLC + 타 공식 스토어 비교 + 가격 이력 캐싱)
 
 const STORAGE_KEYS = {
   ITAD_API_KEY: 'itadApiKey',
-  SALES_CACHE: 'itadSteamSalesCache_v3',
-  POPULAR_CACHE: 'steamPopularChartsCache_v1',
-  TOP_SELLERS_CACHE: 'steamWeeklyTopSellersCache_v1',
-  APP_DETAILS_CACHE: 'steamAppDetailsCache_v3',
+  SALES_CACHE: 'itadSteamSalesCache_v4',
+  POPULAR_CACHE: 'steamPopularChartsCache_v2',
+  TOP_SELLERS_CACHE: 'steamWeeklyTopSellersCache_v2',
+  APP_DETAILS_CACHE: 'steamAppDetailsCache_v4',
   TAG_LIST_CACHE: 'steamKoreanTagListCache_v3',
   STORE_PRICES_CACHE: 'itadStorePricesCache_v1',
   ITAD_ID_MAP: 'itadIdMapCache',
@@ -24,6 +24,9 @@ const CACHE_TTL_MS = {
 
 // ITAD에서 Steam 스토어의 고유 ID
 const ITAD_STEAM_SHOP_ID = 61;
+
+// Steam ELanguage 열거형에서 한국어(Korean) 코드
+const STEAM_ELANGUAGE_KOREAN = 4;
 
 // 페이지당 조회할 할인 게임 수
 const DEALS_PAGE_LIMIT = 40;
@@ -102,7 +105,86 @@ function extractSteamAppIdFromAssets(assets) {
   return null;
 }
 
-// 5. Steam StoreItem 메타데이터에서 가격 및 썸네일 추출 공통 함수
+// 5. Steam StoreItem 메타데이터에서 한국어 지원 여부 추출
+function extractKoreanSupportFromStoreItem(meta) {
+  if (!meta || !Array.isArray(meta.supported_languages)) {
+    return {
+      status: 'unknown',
+      interface: false,
+      audio: false,
+      subtitles: false
+    };
+  }
+
+  const koEntry = meta.supported_languages.find(
+    (entry) => entry && Number(entry.elanguage) === STEAM_ELANGUAGE_KOREAN
+  );
+
+  if (!koEntry) {
+    return {
+      status: 'none',
+      interface: false,
+      audio: false,
+      subtitles: false
+    };
+  }
+
+  const hasAudio = Boolean(koEntry.full_audio);
+  const hasSubtitles = Boolean(koEntry.subtitles);
+  const hasInterface = Boolean(koEntry.supported) || hasAudio || hasSubtitles;
+
+  if (!hasInterface && !hasAudio && !hasSubtitles) {
+    return {
+      status: 'none',
+      interface: false,
+      audio: false,
+      subtitles: false
+    };
+  }
+
+  return {
+    status: hasAudio ? 'full' : 'text',
+    interface: hasInterface,
+    audio: hasAudio,
+    subtitles: hasSubtitles
+  };
+}
+
+// 6. appdetails의 supported_languages HTML 문자열 파싱 (서비스 워커 안전 문자열 처리)
+function parseSupportedLanguagesHtml(rawHtml) {
+  if (!rawHtml || typeof rawHtml !== 'string') {
+    return [];
+  }
+
+  // <br> 이후의 각주(*음성 지원 언어 등) 제거
+  const mainPart = rawHtml.split(/<br\s*\/?>/i)[0] || '';
+  const segments = mainPart.split(',');
+  const languages = [];
+
+  for (const seg of segments) {
+    const hasAudio = seg.includes('*');
+    const cleanName = seg
+      .replace(/<[^>]*>/g, '')
+      .replace(/\*/g, '')
+      .replace(/&amp;/g, '&')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&nbsp;/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (cleanName.length > 0) {
+      languages.push({
+        name: cleanName,
+        hasAudio
+      });
+    }
+  }
+
+  return languages;
+}
+
+// 7. Steam StoreItem 메타데이터에서 가격 및 썸네일 추출 공통 함수
 function parseStoreItemPriceAndThumb(meta, appId) {
   const isFree = Boolean(meta?.is_free);
   const bpo = meta?.best_purchase_option || null;
@@ -149,11 +231,12 @@ function parseStoreItemPriceAndThumb(meta, appId) {
     originalPrice,
     discountPercent,
     thumbnail,
-    fallbackThumbnail
+    fallbackThumbnail,
+    koreanSupport: extractKoreanSupportFromStoreItem(meta)
   };
 }
 
-// 6. IStoreBrowseService/GetItems/v1 일괄 메타데이터 조회 (50개 단위 분할)
+// 8. IStoreBrowseService/GetItems/v1 일괄 메타데이터 조회 (50개 단위 분할 + 지원 언어 포함)
 async function fetchStoreItemsMetadata(appIds, { includeTagCount = 0 } = {}) {
   const metadataMap = new Map();
   if (!Array.isArray(appIds) || appIds.length === 0) {
@@ -166,7 +249,8 @@ async function fetchStoreItemsMetadata(appIds, { includeTagCount = 0 } = {}) {
     const chunk = appIds.slice(i, i + chunkSize);
     const dataRequest = {
       include_basic_info: true,
-      include_assets: true
+      include_assets: true,
+      include_supported_languages: true
     };
     if (includeTagCount > 0) {
       dataRequest.include_tag_count = includeTagCount;
@@ -201,7 +285,7 @@ async function fetchStoreItemsMetadata(appIds, { includeTagCount = 0 } = {}) {
   return metadataMap;
 }
 
-// 7. 한국어 + 영문 폴백 스팀 인기 태그 ID -> 명칭 매핑 테이블 조회 (7일 캐싱)
+// 9. 한국어 + 영문 폴백 스팀 인기 태그 ID -> 명칭 매핑 테이블 조회 (7일 캐싱)
 async function fetchTagDictionaryByLang(lang) {
   const url = `https://store.steampowered.com/tagdata/populartags/${encodeURIComponent(lang)}`;
   const response = await fetch(url, { method: 'GET' });
@@ -251,8 +335,8 @@ async function getKoreanTagNameMap() {
   return mergedMap;
 }
 
-// 8. 개별 게임의 사용자 인기 태그 목록 조회
-async function fetchUserTagsForApp(appId) {
+// 10. 개별 게임의 사용자 인기 태그 + 한국어 지원 구조체 동시 조회
+async function fetchTagsAndLangSupportForApp(appId) {
   const [metaMap, tagMap] = await Promise.all([
     fetchStoreItemsMetadata([appId], { includeTagCount: 10 }),
     getKoreanTagNameMap()
@@ -260,7 +344,15 @@ async function fetchUserTagsForApp(appId) {
 
   const item = metaMap.get(Number(appId));
   if (!item) {
-    return [];
+    return {
+      userTags: [],
+      koreanSupport: {
+        status: 'unknown',
+        interface: false,
+        audio: false,
+        subtitles: false
+      }
+    };
   }
 
   let orderedTagIds = [];
@@ -276,12 +368,17 @@ async function fetchUserTagsForApp(appId) {
       .filter((id) => !Number.isNaN(id) && id > 0);
   }
 
-  return orderedTagIds
+  const userTags = orderedTagIds
     .map((id) => tagMap[String(id)] || '')
     .filter((name) => name.length > 0);
+
+  return {
+    userTags,
+    koreanSupport: extractKoreanSupportFromStoreItem(item)
+  };
 }
 
-// 9. 게임 상세 설명, 장르, 인기 태그, 메타크리틱, 사양, 출시일, 스크린샷, DLC 목록 통합 조회
+// 11. 게임 상세 설명, 장르, 인기 태그, 한글 지원 상세, 메타크리틱, 사양, 출시일, 스크린샷, DLC 목록 통합 조회
 async function handleGetAppDetails({ appId, forceRefresh = false } = {}) {
   const numericAppId = Number(appId);
   if (!numericAppId || Number.isNaN(numericAppId)) {
@@ -303,9 +400,9 @@ async function handleGetAppDetails({ appId, forceRefresh = false } = {}) {
 
   const detailsUrl = `https://store.steampowered.com/api/appdetails?appids=${numericAppId}&cc=kr&l=koreana`;
 
-  const [detailsResult, tagsResult] = await Promise.allSettled([
+  const [detailsResult, browseResult] = await Promise.allSettled([
     fetch(detailsUrl, { method: 'GET' }),
-    fetchUserTagsForApp(numericAppId)
+    fetchTagsAndLangSupportForApp(numericAppId)
   ]);
 
   if (detailsResult.status !== 'fulfilled') {
@@ -331,9 +428,37 @@ async function handleGetAppDetails({ appId, forceRefresh = false } = {}) {
   }
 
   const data = entry.data;
-  const userTags = tagsResult.status === 'fulfilled' && Array.isArray(tagsResult.value)
-    ? tagsResult.value
+  const userTags = browseResult.status === 'fulfilled' && Array.isArray(browseResult.value?.userTags)
+    ? browseResult.value.userTags
     : [];
+
+  const supportedLanguages = parseSupportedLanguagesHtml(data.supported_languages || '');
+
+  let koreanSupport = browseResult.status === 'fulfilled' && browseResult.value?.koreanSupport
+    ? browseResult.value.koreanSupport
+    : { status: 'unknown', interface: false, audio: false, subtitles: false };
+
+  // IStoreBrowseService에서 언어 상태를 얻지 못한 경우 appdetails 문자열에서 보조 판별
+  if (koreanSupport.status === 'unknown' && supportedLanguages.length > 0) {
+    const koLang = supportedLanguages.find(
+      (lang) => lang.name === '한국어' || lang.name.toLowerCase() === 'korean'
+    );
+    if (koLang) {
+      koreanSupport = {
+        status: koLang.hasAudio ? 'full' : 'text',
+        interface: true,
+        audio: koLang.hasAudio,
+        subtitles: true
+      };
+    } else {
+      koreanSupport = {
+        status: 'none',
+        interface: false,
+        audio: false,
+        subtitles: false
+      };
+    }
+  }
 
   const genres = Array.isArray(data.genres)
     ? data.genres.map((g) => g.description).filter(Boolean)
@@ -410,6 +535,8 @@ async function handleGetAppDetails({ appId, forceRefresh = false } = {}) {
     metacritic,
     genres,
     userTags,
+    koreanSupport,
+    supportedLanguages,
     categories,
     pcRequirements: {
       minimum: data.pc_requirements?.minimum || '',
@@ -449,7 +576,7 @@ async function handleGetAppDetails({ appId, forceRefresh = false } = {}) {
   };
 }
 
-// 10. ITAD deals/v2 응답 항목 정제
+// 12. ITAD deals/v2 응답 항목 정제
 function normalizeItadDealItem(entry) {
   if (!entry || !entry.id || !entry.deal || !entry.deal.price) {
     return null;
@@ -495,6 +622,12 @@ function normalizeItadDealItem(entry) {
     name: englishName,
     englishName,
     koreanName: '',
+    koreanSupport: {
+      status: 'unknown',
+      interface: false,
+      audio: false,
+      subtitles: false
+    },
     isFree: false,
     hasPrice: true,
     discountPercent,
@@ -509,7 +642,7 @@ function normalizeItadDealItem(entry) {
   };
 }
 
-// 11. ITAD GET /deals/v2 호출 + Steam 한국어 공식 제목 병합
+// 13. ITAD GET /deals/v2 호출 + Steam 한국어 공식 제목 및 한글 지원 여부 병합
 async function fetchItadSteamDealsPage(apiKey, country = 'KR', offset = 0, limit = DEALS_PAGE_LIMIT) {
   const url =
     `https://api.isthereanydeal.com/deals/v2` +
@@ -559,11 +692,15 @@ async function fetchItadSteamDealsPage(apiKey, country = 'KR', offset = 0, limit
           continue;
         }
         const meta = metadataMap.get(item.appId);
-        const koName = (meta?.name || '').trim();
+        if (!meta) {
+          continue;
+        }
+        const koName = (meta.name || '').trim();
         if (koName) {
           item.koreanName = koName;
           item.name = koName;
         }
+        item.koreanSupport = extractKoreanSupportFromStoreItem(meta);
       }
     } catch (_) {
       // 한국어 메타데이터 조회 실패 시 기존 영문 제목 유지
@@ -583,7 +720,7 @@ async function fetchItadSteamDealsPage(apiKey, country = 'KR', offset = 0, limit
   };
 }
 
-// 12. API 키 미설정 시 폴백용 Steam 대표 특가 조회
+// 14. API 키 미설정 시 폴백용 Steam 대표 특가 조회
 async function fetchSteamFeaturedFallback() {
   const url = 'https://store.steampowered.com/api/featuredcategories?cc=kr&l=koreana';
   const response = await fetch(url, { method: 'GET' });
@@ -621,6 +758,12 @@ async function fetchSteamFeaturedFallback() {
       name: item.name || '이름 없음',
       englishName: '',
       koreanName: item.name || '',
+      koreanSupport: {
+        status: 'unknown',
+        interface: false,
+        audio: false,
+        subtitles: false
+      },
       isFree: false,
       hasPrice: true,
       discountPercent: Number(item.discount_percent) || 0,
@@ -635,6 +778,21 @@ async function fetchSteamFeaturedFallback() {
     });
   }
 
+  const appIds = items.map((i) => i.appId).filter((id) => typeof id === 'number' && id > 0);
+  if (appIds.length > 0) {
+    try {
+      const metadataMap = await fetchStoreItemsMetadata(appIds);
+      for (const item of items) {
+        const meta = metadataMap.get(item.appId);
+        if (meta) {
+          item.koreanSupport = extractKoreanSupportFromStoreItem(meta);
+        }
+      }
+    } catch (_) {
+      // 무시
+    }
+  }
+
   return {
     items,
     country: 'KR',
@@ -643,7 +801,7 @@ async function fetchSteamFeaturedFallback() {
   };
 }
 
-// 13. Steam 실시간 동시 접속자 순위 조회 (ISteamChartsService)
+// 15. Steam 실시간 동시 접속자 순위 조회 (ISteamChartsService)
 async function fetchSteamConcurrentRanks() {
   const url = 'https://api.steampowered.com/ISteamChartsService/GetGamesByConcurrentPlayers/v1/';
   const response = await fetch(url, { method: 'GET' });
@@ -665,7 +823,7 @@ async function fetchSteamConcurrentRanks() {
   };
 }
 
-// 14. Steam 실시간 동시 접속자 차트 조회 핸들러 (15분 캐싱)
+// 16. Steam 실시간 동시 접속자 차트 조회 핸들러 (15분 캐싱)
 async function handleGetPopularCharts(forceRefresh = false) {
   const stored = await chrome.storage.local.get([STORAGE_KEYS.POPULAR_CACHE]);
   const cache = stored[STORAGE_KEYS.POPULAR_CACHE];
@@ -701,6 +859,7 @@ async function handleGetPopularCharts(forceRefresh = false) {
         name: meta?.name || `Steam App ${appId}`,
         englishName: '',
         koreanName: meta?.name || '',
+        koreanSupport: parsed.koreanSupport,
         rank: Number(entry.rank) || items.length + 1,
         concurrentPlayers: Number(entry.concurrent_in_game) || 0,
         peakPlayers: Number(entry.peak_in_game) || 0,
@@ -746,7 +905,7 @@ async function handleGetPopularCharts(forceRefresh = false) {
   }
 }
 
-// 15. Steam 주간 최고 인기 제품(판매 순위) 조회
+// 17. Steam 주간 최고 인기 제품(판매 순위) 조회
 async function fetchSteamWeeklyTopSellers(region = 'KR') {
   const payload = {
     context: {
@@ -755,7 +914,8 @@ async function fetchSteamWeeklyTopSellers(region = 'KR') {
     },
     data_request: {
       include_basic_info: true,
-      include_assets: true
+      include_assets: true,
+      include_supported_languages: true
     },
     page_count: 100,
     page_start: 0
@@ -785,7 +945,7 @@ async function fetchSteamWeeklyTopSellers(region = 'KR') {
   const missingMetaAppIds = [];
   for (const entry of ranks) {
     const appId = Number(entry?.appid || entry?.item?.appid) || 0;
-    if (appId > 0 && (!entry.item || !entry.item.name)) {
+    if (appId > 0 && (!entry.item || !entry.item.name || !Array.isArray(entry.item.supported_languages))) {
       missingMetaAppIds.push(appId);
     }
   }
@@ -797,9 +957,10 @@ async function fetchSteamWeeklyTopSellers(region = 'KR') {
   const items = [];
   for (const entry of ranks) {
     const appId = Number(entry?.appid || entry?.item?.appid) || null;
-    const meta = (entry?.item && entry.item.name)
-      ? entry.item
-      : (appId ? fallbackMetaMap.get(appId) : entry?.item) || null;
+    const enrichedMeta = appId ? fallbackMetaMap.get(appId) : null;
+    const meta = (enrichedMeta && enrichedMeta.name)
+      ? enrichedMeta
+      : ((entry?.item && entry.item.name) ? entry.item : null);
 
     const name = meta?.name || (appId ? `Steam App ${appId}` : null);
     if (!name) {
@@ -820,6 +981,7 @@ async function fetchSteamWeeklyTopSellers(region = 'KR') {
       name,
       englishName: '',
       koreanName: name,
+      koreanSupport: parsed.koreanSupport,
       rank: Number(entry.rank) || items.length + 1,
       lastWeekRank: typeof entry.last_week_rank === 'number' && entry.last_week_rank > 0 ? entry.last_week_rank : null,
       consecutiveWeeks: typeof entry.consecutive_weeks === 'number' && entry.consecutive_weeks > 0 ? entry.consecutive_weeks : null,
@@ -848,7 +1010,7 @@ async function fetchSteamWeeklyTopSellers(region = 'KR') {
   };
 }
 
-// 16. Steam 주간 판매 순위 핸들러 (지역별 30분 캐싱)
+// 18. Steam 주간 판매 순위 핸들러 (지역별 30분 캐싱)
 async function handleGetWeeklyTopSellers({ region = 'KR', forceRefresh = false } = {}) {
   const regionKey = region === 'GLOBAL' ? 'GLOBAL' : 'KR';
   const stored = await chrome.storage.local.get([STORAGE_KEYS.TOP_SELLERS_CACHE]);
@@ -905,7 +1067,7 @@ async function handleGetWeeklyTopSellers({ region = 'KR', forceRefresh = false }
   }
 }
 
-// 17. 단일 키워드 Steam storesearch 호출 헬퍼
+// 19. 단일 키워드 Steam storesearch 호출 헬퍼
 async function fetchSteamStoreSearchSingle(keyword) {
   const url =
     `https://store.steampowered.com/api/storesearch/` +
@@ -930,7 +1092,7 @@ async function fetchSteamStoreSearchSingle(keyword) {
   };
 }
 
-// 18. Steam 서버 직접 검색 (원어 + 한글 별칭 변환 키워드 통합 조회)
+// 20. Steam 서버 직접 검색 (원어 + 한글 별칭 변환 키워드 통합 조회 + 한글 지원 여부 결합)
 async function handleSearchSteamGames({ query = '', aliasQueries = [] } = {}) {
   const primaryKeyword = String(query || '').trim();
   if (!primaryKeyword) {
@@ -994,6 +1156,12 @@ async function handleSearchSteamGames({ query = '', aliasQueries = [] } = {}) {
         name: item.name || '이름 없음',
         englishName: '',
         koreanName: item.name || '',
+        koreanSupport: {
+          status: 'unknown',
+          interface: false,
+          audio: false,
+          subtitles: false
+        },
         isFree: false,
         hasPrice,
         discountPercent,
@@ -1010,15 +1178,31 @@ async function handleSearchSteamGames({ query = '', aliasQueries = [] } = {}) {
     }
   }
 
+  const sliced = items.slice(0, 15);
+  const appIds = sliced.map((i) => i.appId).filter((id) => typeof id === 'number' && id > 0);
+  if (appIds.length > 0) {
+    try {
+      const metadataMap = await fetchStoreItemsMetadata(appIds);
+      for (const item of sliced) {
+        const meta = metadataMap.get(item.appId);
+        if (meta) {
+          item.koreanSupport = extractKoreanSupportFromStoreItem(meta);
+        }
+      }
+    } catch (_) {
+      // 메타데이터 보조 조회 실패 시 무시
+    }
+  }
+
   return {
     query: primaryKeyword,
     usedAlias: extraKeywords.length > 0 ? extraKeywords[0] : '',
-    total: maxTotal || items.length,
-    items: items.slice(0, 15)
+    total: maxTotal || sliced.length,
+    items: sliced
   };
 }
 
-// 19. 할인 목록 조회 핸들러
+// 21. 할인 목록 조회 핸들러
 async function handleGetSales({ forceRefresh = false, offset = 0, country = 'KR' } = {}) {
   const apiKey = await getSavedItadApiKey();
 
@@ -1103,7 +1287,7 @@ async function handleGetSales({ forceRefresh = false, offset = 0, country = 'KR'
   }
 }
 
-// 20. Steam AppID -> ITAD 게임 ID 매칭 (영구 캐시 적용)
+// 22. Steam AppID -> ITAD 게임 ID 매칭 (영구 캐시 적용)
 async function lookupItadGameId(appId, apiKey) {
   const appIdKey = String(appId);
   const stored = await chrome.storage.local.get([STORAGE_KEYS.ITAD_ID_MAP]);
@@ -1141,7 +1325,7 @@ async function lookupItadGameId(appId, apiKey) {
   return mapped;
 }
 
-// 21. ITAD 가격 이력 조회 요청 (전체 기간 since 파라미터 적용)
+// 23. ITAD 가격 이력 조회 요청 (전체 기간 since 파라미터 적용)
 async function requestItadHistory(itadId, apiKey, country, useFullSince = true) {
   let url =
     `https://api.isthereanydeal.com/games/history/v2` +
@@ -1190,7 +1374,7 @@ async function requestItadHistory(itadId, apiKey, country, useFullSince = true) 
     .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
 }
 
-// 22. 가격 이력에서 역대 최저가 계산
+// 24. 가격 이력에서 역대 최저가 계산
 function computeHistoryLow(points) {
   if (!points || points.length === 0) {
     return null;
@@ -1212,7 +1396,7 @@ function computeHistoryLow(points) {
   };
 }
 
-// 23. 게임별 가격 이력 조회
+// 25. 게임별 가격 이력 조회
 async function handleGetPriceHistory({ itadId = null, appId = null, forceRefresh = false } = {}) {
   const apiKey = await getSavedItadApiKey();
   if (!apiKey) {
@@ -1325,7 +1509,7 @@ async function handleGetPriceHistory({ itadId = null, appId = null, forceRefresh
   }
 }
 
-// 24. ITAD POST /games/prices/v3 호출 헬퍼 (전체 공식 스토어 가격 비교)
+// 26. ITAD POST /games/prices/v3 호출 헬퍼 (전체 공식 스토어 가격 비교)
 async function requestItadStorePrices(itadId, apiKey, country) {
   const url =
     `https://api.isthereanydeal.com/games/prices/v3` +
@@ -1411,7 +1595,7 @@ async function requestItadStorePrices(itadId, apiKey, country) {
   return offers;
 }
 
-// 25. 스팀 + 타 공식 스토어 실시간 가격 비교 핸들러
+// 27. 스팀 + 타 공식 스토어 실시간 가격 비교 핸들러
 async function handleGetStorePrices({ itadId = null, appId = null, forceRefresh = false } = {}) {
   const apiKey = await getSavedItadApiKey();
   if (!apiKey) {
@@ -1473,7 +1657,6 @@ async function handleGetStorePrices({ itadId = null, appId = null, forceRefresh 
     savedAt: now
   };
 
-  // 로컬 저장소 용량 보호를 위해 최근 80개 게임만 유지
   const keys = Object.keys(pricesCache);
   if (keys.length >= 80) {
     keys.sort((a, b) => (pricesCache[a]?.savedAt || 0) - (pricesCache[b]?.savedAt || 0));
@@ -1494,7 +1677,7 @@ async function handleGetStorePrices({ itadId = null, appId = null, forceRefresh 
   };
 }
 
-// 26. 메시지 리스너
+// 28. 메시지 리스너
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || !message.type) {
     return false;

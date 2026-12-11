@@ -26,7 +26,7 @@
           id="clearSearchBtn"
           class="clear-search-btn hidden"
           aria-label="검색어 지우기"
-        >✕</button>
+        >X</button>
       </div>
 
       <button type="button" id="steamSearchBtn" class="btn primary">스팀 검색</button>
@@ -74,7 +74,7 @@
       >주간 판매 순위 (TOP 100)</button>
     </div>
 
-    <div id="tabExtraControls" class="tab-extra-controls hidden">
+    <div id="tabExtraControls" class="tab-extra-controls">
       <select id="topSellersRegionSelect" class="region-select hidden" aria-label="판매 순위 집계 지역 선택">
         <option value="KR">한국 판매 순위 (KR)</option>
         <option value="GLOBAL">글로벌 판매 순위 (Global)</option>
@@ -84,11 +84,16 @@
         <input type="checkbox" id="chartSaleOnlyCheckbox">
         <span>할인 중인 게임만 보기</span>
       </label>
+
+      <label id="koreanOnlyWrap" class="popular-filter-label">
+        <input type="checkbox" id="koreanOnlyCheckbox">
+        <span>한국어 지원만 보기</span>
+      </label>
     </div>
   </nav>
 
   <section id="apiKeyBanner" class="banner hidden" role="alert">
-    <span>ITAD API 키가 설정되지 않았습니다. 전체 할인 목록 확장, 타 공식 스토어 가격 비교 및 가격 변동 그래프를 보려면 먼저 API 키를 입력해 주세요.</span>
+    <span>ITAD API 키가 설정되지 않았습니다. 전체 할인 목록 확장과 가격 변동 그래프를 보려면 먼저 API 키를 입력해 주세요.</span>
     <button type="button" id="bannerOptionsBtn" class="btn primary">API 키 설정하기</button>
   </section>
 
@@ -133,7 +138,7 @@
           <h2 id="panelGameTitle" class="panel-title">게임명</h2>
           <p id="panelEnglishSubtitle" class="panel-subtitle hidden"></p>
         </div>
-        <button type="button" id="closePanelBtn" class="btn icon-btn" aria-label="사이드 패널 닫기">✕</button>
+        <button type="button" id="closePanelBtn" class="btn icon-btn" aria-label="사이드 패널 닫기">X</button>
       </div>
 
       <div class="panel-subtabs" role="tablist" aria-label="상세 패널 보기 전환">
@@ -156,21 +161,38 @@
       </div>
 
       <div class="panel-body">
-        <!-- 상단 공통 요약 메타 (출시일, 메타크리틱, 장르, 사용자 태그) -->
+        <!-- 상단 공통 요약 메타 (출시일, 한국어 지원 배지, 메타크리틱, 장르, 사용자 태그) -->
         <div id="panelQuickMeta" class="quick-meta-box hidden">
           <div class="quick-meta-top">
             <span id="metaReleaseDate" class="meta-chip">출시일: -</span>
-            <a
-              id="metaMetacriticBadge"
-              class="metacritic-badge hidden"
-              href="#"
-              target="_blank"
-              rel="noopener noreferrer"
-              title="Metacritic 리뷰 페이지 열기"
-            ></a>
+            <div class="quick-meta-badges">
+              <span id="metaKoreanBadge" class="korean-status-badge hidden"></span>
+              <a
+                id="metaMetacriticBadge"
+                class="metacritic-badge hidden"
+                href="#"
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Metacritic 리뷰 페이지 열기"
+              ></a>
+            </div>
           </div>
           <div id="metaTagsContainer" class="tag-chips-wrap"></div>
         </div>
+
+        <!-- 공략 및 가이드 빠른 검색 바로가기 -->
+        <section id="panelGuideLinksBox" class="guide-links-box" aria-label="게임 공략 및 가이드 검색">
+          <div class="guide-box-header">
+            <span class="guide-box-title">공략 · 가이드 빠른 검색</span>
+            <span id="guideSearchKeywordLabel" class="guide-keyword-label muted"></span>
+          </div>
+          <div class="guide-links-grid">
+            <a id="guideSteamLink" class="guide-link-btn" href="#" target="_blank" rel="noopener noreferrer">스팀 한국어 가이드</a>
+            <a id="guideNamuLink" class="guide-link-btn" href="#" target="_blank" rel="noopener noreferrer">나무위키 검색</a>
+            <a id="guideNaverLink" class="guide-link-btn" href="#" target="_blank" rel="noopener noreferrer">네이버 공략 검색</a>
+            <a id="guideYoutubeLink" class="guide-link-btn" href="#" target="_blank" rel="noopener noreferrer">유튜브 공략 영상</a>
+          </div>
+        </section>
 
         <!-- 하위 탭 1: 가격 추이, 요약 및 타 공식 스토어 가격 비교 -->
         <div id="panelChartSectionWrap" class="panel-tab-content">
@@ -215,29 +237,22 @@
             </div>
           </div>
 
-          <!-- 타 공식 스토어 실시간 가격 비교 카드 -->
-          <section id="otherStoresSection" class="store-compare-card" aria-label="공식 스토어별 가격 비교">
-            <div class="store-compare-header">
-              <h3 class="detail-block-title">공식 스토어별 가격 비교 <span id="storeOffersCountLabel" class="muted"></span></h3>
-              <label class="store-filter-label">
-                <input type="checkbox" id="steamDrmOnlyCheckbox">
+          <!-- 공식 스토어별 가격 비교 -->
+          <section id="storeComparisonSection" class="detail-block">
+            <div class="store-comp-header">
+              <h3 class="detail-block-title">공식 스토어별 가격 비교</h3>
+              <label class="steam-key-filter-label">
+                <input type="checkbox" id="steamKeyOnlyCheckbox">
                 <span>Steam 키만 보기</span>
               </label>
             </div>
-
-            <div id="storePricesRegionNote" class="store-region-note hidden"></div>
-            <div id="storePricesLoading" class="panel-state compact hidden">타 공식 스토어 가격을 조회하는 중입니다...</div>
+            <div id="storePricesLoading" class="panel-state compact hidden">공식 스토어 가격을 조회하는 중입니다...</div>
             <div id="storePricesEmpty" class="panel-state compact hidden"></div>
-            <div id="storePricesList" class="store-offers-list"></div>
-
-            <div class="itad-attribution">
-              <span>가격 비교 데이터:</span>
-              <a href="https://isthereanydeal.com" target="_blank" rel="noopener noreferrer">IsThereAnyDeal</a>
-            </div>
+            <div id="storePricesList" class="store-prices-list"></div>
           </section>
         </div>
 
-        <!-- 하위 탭 2: 스크린샷, 상세 설명, 시스템 요구사항, DLC 목록 -->
+        <!-- 하위 탭 2: 스크린샷, 상세 설명, 지원 언어, 시스템 요구사항, DLC 목록 -->
         <div id="panelDetailsSectionWrap" class="panel-tab-content hidden">
           <div id="detailsLoadingState" class="panel-state hidden">게임 상세 정보를 불러오는 중입니다...</div>
           <div id="detailsErrorState" class="panel-state hidden"></div>
@@ -258,6 +273,30 @@
                 <summary class="detail-long-summary">상세 설명 전체 펼치기</summary>
                 <div id="detailLongDescBody" class="detail-long-body"></div>
               </details>
+            </section>
+
+            <!-- 지원 언어 상세 표 -->
+            <section id="languagesSection" class="detail-block hidden">
+              <h3 class="detail-block-title">지원 언어 <span id="koreanSupportHeadline" class="muted"></span></h3>
+              <table class="lang-table" aria-label="한국어 세부 지원 항목">
+                <thead>
+                  <tr>
+                    <th>언어</th>
+                    <th>인터페이스</th>
+                    <th>음성</th>
+                    <th>자막</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>한국어</td>
+                    <td id="koInterfaceCell">-</td>
+                    <td id="koAudioCell">-</td>
+                    <td id="koSubtitlesCell">-</td>
+                  </tr>
+                </tbody>
+              </table>
+              <p id="allLanguagesText" class="all-languages-text"></p>
             </section>
 
             <!-- 지원 기능 / 카테고리 -->
@@ -294,12 +333,12 @@
     <div class="screenshot-modal-inner">
       <div class="screenshot-modal-top">
         <span id="modalCaption" class="modal-caption">1 / 1</span>
-        <button type="button" id="closeModalBtn" class="btn icon-btn" aria-label="확대 보기 닫기">✕</button>
+        <button type="button" id="closeModalBtn" class="btn icon-btn" aria-label="확대 보기 닫기">X</button>
       </div>
       <div class="screenshot-modal-stage">
-        <button type="button" id="prevScreenshotBtn" class="modal-nav-btn" aria-label="이전 스크린샷">‹</button>
+        <button type="button" id="prevScreenshotBtn" class="modal-nav-btn" aria-label="이전 스크린샷">&lt;</button>
         <img id="modalFullImage" class="modal-full-img" src="" alt="게임 스크린샷 확대">
-        <button type="button" id="nextScreenshotBtn" class="modal-nav-btn" aria-label="다음 스크린샷">›</button>
+        <button type="button" id="nextScreenshotBtn" class="modal-nav-btn" aria-label="다음 스크린샷">&gt;</button>
       </div>
     </div>
   </div>
