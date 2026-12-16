@@ -1,4 +1,4 @@
-// dashboard.js - 할인 목록 + 인기 차트 + 한글 별칭 검색 + 스토어 가격 비교 + 한글 지원 여부 + 공략 빠른 검색
+// dashboard.js - 할인 목록 + 인기 차트 + 한글 지원 필터 + 공략 빠른 검색 + 사이드 패널(가격 그래프 + 타 공식 스토어 비교 + 한글 지원 상세 표 + 게임 상세/사양/스크린샷/DLC)
 
 const openOptionsBtn = document.getElementById('openOptionsBtn');
 const bannerOptionsBtn = document.getElementById('bannerOptionsBtn');
@@ -9,11 +9,11 @@ const retryBtn = document.getElementById('retryBtn');
 const tabSalesBtn = document.getElementById('tabSalesBtn');
 const tabPopularBtn = document.getElementById('tabPopularBtn');
 const tabTopSellersBtn = document.getElementById('tabTopSellersBtn');
-const tabExtraControls = document.getElementById('tabExtraControls');
 const topSellersRegionSelect = document.getElementById('topSellersRegionSelect');
+const koreanOnlyWrap = document.getElementById('koreanOnlyWrap');
+const koreanOnlyCheckbox = document.getElementById('koreanOnlyCheckbox');
 const chartSaleOnlyWrap = document.getElementById('chartSaleOnlyWrap');
 const chartSaleOnlyCheckbox = document.getElementById('chartSaleOnlyCheckbox');
-const koreanOnlyCheckbox = document.getElementById('koreanOnlyCheckbox');
 
 // 검색 및 정렬 DOM 요소
 const searchInput = document.getElementById('searchInput');
@@ -87,13 +87,15 @@ const summaryPeriodLowestPrice = document.getElementById('summaryPeriodLowestPri
 const summaryDiffPrice = document.getElementById('summaryDiffPrice');
 const steamStoreLink = document.getElementById('steamStoreLink');
 
-// 공식 스토어별 가격 비교 DOM 요소
-const steamKeyOnlyCheckbox = document.getElementById('steamKeyOnlyCheckbox');
+// 타 공식 스토어 실시간 가격 비교 DOM 요소
+const storeOffersCountLabel = document.getElementById('storeOffersCountLabel');
+const steamDrmOnlyCheckbox = document.getElementById('steamDrmOnlyCheckbox');
+const storePricesRegionNote = document.getElementById('storePricesRegionNote');
 const storePricesLoading = document.getElementById('storePricesLoading');
 const storePricesEmpty = document.getElementById('storePricesEmpty');
 const storePricesList = document.getElementById('storePricesList');
 
-// 상세 · 사양 · 언어 · 스크린샷 · DLC DOM 요소
+// 상세 · 지원 언어 · 사양 · 스크린샷 · DLC DOM 요소
 const detailsLoadingState = document.getElementById('detailsLoadingState');
 const detailsErrorState = document.getElementById('detailsErrorState');
 const detailsContentBody = document.getElementById('detailsContentBody');
@@ -104,12 +106,11 @@ const detailShortDesc = document.getElementById('detailShortDesc');
 const detailDevPubRow = document.getElementById('detailDevPubRow');
 const detailLongDescWrap = document.getElementById('detailLongDescWrap');
 const detailLongDescBody = document.getElementById('detailLongDescBody');
-const languagesSection = document.getElementById('languagesSection');
-const koreanSupportHeadline = document.getElementById('koreanSupportHeadline');
 const koInterfaceCell = document.getElementById('koInterfaceCell');
 const koAudioCell = document.getElementById('koAudioCell');
 const koSubtitlesCell = document.getElementById('koSubtitlesCell');
 const allLanguagesText = document.getElementById('allLanguagesText');
+const audioFootnoteText = document.getElementById('audioFootnoteText');
 const categoriesSection = document.getElementById('categoriesSection');
 const detailCategoriesList = document.getElementById('detailCategoriesList');
 const reqPlatformLabel = document.getElementById('reqPlatformLabel');
@@ -169,12 +170,53 @@ let selectedGameKey = null;
 let activePanelSubtab = 'chart';
 let selectedPeriod = 'all';
 let currentHistoryState = null;
-let currentStorePricesState = null;
+let currentStoreOffersState = null;
 let activeScreenshots = [];
 let activeScreenshotIndex = 0;
 
-// 상세 조회를 통해 확보한 AppID별 한국어 지원 캐시
-const resolvedKoreanSupportByAppId = new Map();
+// 한국어 지원 여부 판별 헬퍼
+function isKoreanSupportedGame(game) {
+  const status = game?.koreanSupport?.status;
+  return status === 'full' || status === 'text';
+}
+
+// 사이드 패널 상단 한국어 지원 배지 갱신
+function updateKoreanBadgeUI(koreanSupport) {
+  metaKoreanBadge.classList.remove('full', 'text', 'none', 'hidden');
+  const status = koreanSupport?.status || 'unknown';
+
+  if (status === 'full') {
+    metaKoreanBadge.textContent = '한국어 음성·자막';
+    metaKoreanBadge.classList.add('full');
+  } else if (status === 'text') {
+    metaKoreanBadge.textContent = '한글 지원';
+    metaKoreanBadge.classList.add('text');
+  } else if (status === 'none') {
+    metaKoreanBadge.textContent = '한국어 미지원';
+    metaKoreanBadge.classList.add('none');
+  } else {
+    metaKoreanBadge.classList.add('hidden');
+  }
+}
+
+// 선택된 게임의 공략 · 가이드 빠른 검색 링크 갱신
+function updateGuideLinksForGame(game) {
+  const preferredTitle = (game.koreanName || game.name || game.englishName || '').trim();
+  const fallbackEnglish = (game.englishName || game.name || '').trim();
+  const searchTitle = preferredTitle || fallbackEnglish;
+
+  guideSearchKeywordLabel.textContent = searchTitle ? `검색어: ${searchTitle}` : '';
+
+  if (game.appId) {
+    guideSteamLink.href = `https://steamcommunity.com/app/${encodeURIComponent(game.appId)}/guides/?l=koreana&requiredtags[]=Korean`;
+  } else {
+    guideSteamLink.href = `https://steamcommunity.com/search/groups/?text=${encodeURIComponent(searchTitle)}`;
+  }
+
+  guideNamuLink.href = `https://namu.wiki/Search?q=${encodeURIComponent(searchTitle)}`;
+  guideNaverLink.href = `https://search.naver.com/search.naver?query=${encodeURIComponent(`${searchTitle} 공략`)}`;
+  guideYoutubeLink.href = `https://www.youtube.com/results?search_query=${encodeURIComponent(`${searchTitle} 공략`)}`;
+}
 
 // HTML 문자열에서 안전하게 순수 텍스트 문단 배열 추출 (XSS 방지)
 function extractCleanParagraphsFromHtml(htmlString) {
@@ -238,89 +280,6 @@ function matchesGameQuery(game, expandedSearch) {
   }
 
   return false;
-}
-
-// 항목의 한국어 지원 여부 판별 헬퍼
-function isKoreanSupportedItem(game) {
-  if (!game) {
-    return false;
-  }
-  if (game.appId && resolvedKoreanSupportByAppId.has(Number(game.appId))) {
-    return Boolean(resolvedKoreanSupportByAppId.get(Number(game.appId))?.supported);
-  }
-  if (typeof game.koreanSupport === 'boolean') {
-    return game.koreanSupport;
-  }
-  if (game.koreanSupport && typeof game.koreanSupport === 'object') {
-    return Boolean(game.koreanSupport.supported);
-  }
-  if (typeof game.hasKorean === 'boolean') {
-    return game.hasKorean;
-  }
-  return false;
-}
-
-// Steam supported_languages 문자열 파싱 헬퍼
-function parseSupportedLanguagesRaw(rawHtmlOrText) {
-  if (!rawHtmlOrText || typeof rawHtmlOrText !== 'string') {
-    return {
-      korean: { supported: false, interface: false, audio: false, subtitles: false },
-      cleanSummary: ''
-    };
-  }
-
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(rawHtmlOrText, 'text/html');
-  doc.querySelectorAll('br').forEach((br) => br.replaceWith(' | '));
-  const plain = (doc.body?.textContent || '').replace(/\s+/g, ' ').trim();
-  const cleanSummary = plain.split('|')[0].trim();
-
-  const entries = cleanSummary
-    .split(',')
-    .map((part) => part.trim())
-    .filter(Boolean);
-
-  let koreanSupported = false;
-  let koreanAudio = false;
-
-  for (const entry of entries) {
-    const lower = entry.toLowerCase();
-    if (entry.includes('한국어') || lower.includes('korean')) {
-      koreanSupported = true;
-      if (entry.includes('*')) {
-        koreanAudio = true;
-      }
-    }
-  }
-
-  return {
-    korean: {
-      supported: koreanSupported,
-      interface: koreanSupported,
-      audio: koreanAudio,
-      subtitles: koreanSupported
-    },
-    cleanSummary: plain
-  };
-}
-
-// 선택된 게임의 공략 · 가이드 빠른 검색 링크 갱신
-function updateGuideLinksForGame(game) {
-  const preferredTitle = (game.koreanName || game.name || game.englishName || '').trim();
-  const fallbackEnglish = (game.englishName || game.name || '').trim();
-  const searchTitle = preferredTitle || fallbackEnglish;
-
-  guideSearchKeywordLabel.textContent = searchTitle ? `검색어: ${searchTitle}` : '';
-
-  if (game.appId) {
-    guideSteamLink.href = `https://steamcommunity.com/app/${encodeURIComponent(game.appId)}/guides/?l=koreana&requiredtags[]=Korean`;
-  } else {
-    guideSteamLink.href = `https://steamcommunity.com/search/groups/?text=${encodeURIComponent(searchTitle)}`;
-  }
-
-  guideNamuLink.href = `https://namu.wiki/Search?q=${encodeURIComponent(searchTitle)}`;
-  guideNaverLink.href = `https://search.naver.com/search.naver?query=${encodeURIComponent(`${searchTitle} 공략`)}`;
-  guideYoutubeLink.href = `https://www.youtube.com/results?search_query=${encodeURIComponent(`${searchTitle} 공략`)}`;
 }
 
 // 각 게임 항목의 고유 식별키 생성
@@ -427,9 +386,11 @@ function updateTabUI() {
   tabTopSellersBtn.setAttribute('aria-selected', String(isTopSellers));
 
   if (isSteamSearchMode) {
-    tabExtraControls.classList.add('hidden');
+    topSellersRegionSelect.classList.add('hidden');
+    chartSaleOnlyWrap.classList.add('hidden');
+    koreanOnlyWrap.classList.remove('hidden');
   } else {
-    tabExtraControls.classList.remove('hidden');
+    koreanOnlyWrap.classList.remove('hidden');
     chartSaleOnlyWrap.classList.toggle('hidden', isSales);
     topSellersRegionSelect.classList.toggle('hidden', !isTopSellers);
   }
@@ -477,9 +438,14 @@ function updateLoadMoreUI() {
   loadMoreBtn.classList.remove('hidden');
 
   const hasKeyword = searchInput.value.trim().length > 0;
-  loadMoreHint.textContent = hasKeyword
-    ? `현재 불러온 ${allSalesItems.length}개 내에서 필터링 중입니다. 스팀 전체에서 찾으려면 상단 '스팀 검색'을 누르세요.`
-    : `현재 ${allSalesItems.length}개의 할인 게임이 표시되고 있습니다.`;
+  const isKoOnly = koreanOnlyCheckbox.checked;
+  if (hasKeyword) {
+    loadMoreHint.textContent = `현재 불러온 ${allSalesItems.length}개 내에서 필터링 중입니다. 스팀 전체에서 찾으려면 상단 '스팀 검색'을 누르세요.`;
+  } else if (isKoOnly) {
+    loadMoreHint.textContent = `현재 불러온 ${allSalesItems.length}개 중 한국어 지원 게임만 표시 중입니다. '더 보기'로 추가 할인 목록을 불러올 수 있습니다.`;
+  } else {
+    loadMoreHint.textContent = `현재 ${allSalesItems.length}개의 할인 게임이 표시되고 있습니다.`;
+  }
 
   if (isLoadingMore) {
     loadMoreBtn.disabled = true;
@@ -522,7 +488,7 @@ function closeSidePanel() {
   sidePanel.setAttribute('aria-hidden', 'true');
   selectedGameKey = null;
   currentHistoryState = null;
-  currentStorePricesState = null;
+  currentStoreOffersState = null;
   activeScreenshots = [];
   updateSelectedCardUI(null);
   destroyPriceChart();
@@ -708,112 +674,142 @@ function updateChartAndSummaryForPeriod() {
   renderPriceChart(filteredPoints, currency);
 }
 
-// 공식 스토어별 가격 비교 목록 렌더링
+// 타 공식 스토어 실시간 가격 비교 목록 렌더링
 function renderStorePricesList() {
   storePricesList.textContent = '';
 
-  if (!currentStorePricesState) {
+  if (!currentStoreOffersState || !Array.isArray(currentStoreOffersState.offers)) {
+    storeOffersCountLabel.textContent = '';
     return;
   }
 
-  const deals = Array.isArray(currentStorePricesState.deals) ? currentStorePricesState.deals : [];
-  const steamKeyOnly = steamKeyOnlyCheckbox.checked;
+  const steamOnly = steamDrmOnlyCheckbox.checked;
+  const allOffers = currentStoreOffersState.offers;
+  const filteredOffers = steamOnly
+    ? allOffers.filter((offer) => offer.isSteam || offer.isSteamKey)
+    : allOffers;
 
-  const filtered = steamKeyOnly
-    ? deals.filter((d) => {
-      const drmList = Array.isArray(d.drm) ? d.drm : (d.drm ? [String(d.drm)] : []);
-      return drmList.some((name) => String(name).toLowerCase().includes('steam'));
-    })
-    : deals;
-
-  if (filtered.length === 0) {
-    storePricesEmpty.textContent = steamKeyOnly && deals.length > 0
-      ? 'Steam 키로 등록 가능한 공식 스토어 판매처가 없습니다. 체크박스를 해제해 전체 스토어를 확인해 주세요.'
-      : '현재 조회된 공식 스토어 판매 정보가 없습니다.';
+  if (filteredOffers.length === 0) {
+    storeOffersCountLabel.textContent = `(0 / ${allOffers.length}개)`;
+    storePricesEmpty.textContent = steamOnly
+      ? 'Steam 키(DRM)를 제공하는 공식 스토어 판매 정보가 없습니다. 필터를 해제해 다른 플랫폼 가격을 확인하세요.'
+      : '현재 등록된 공식 스토어 판매 정보가 없습니다.';
     storePricesEmpty.classList.remove('hidden');
     return;
   }
 
   storePricesEmpty.classList.add('hidden');
+  storeOffersCountLabel.textContent = steamOnly
+    ? `(${filteredOffers.length} / ${allOffers.length}개)`
+    : `(${filteredOffers.length}개 스토어)`;
 
-  const minPrice = filtered.reduce((min, d) => (typeof d.price === 'number' && d.price < min ? d.price : min), Infinity);
+  const lowestPrice = filteredOffers[0].price;
 
-  for (const deal of filtered) {
-    const link = document.createElement('a');
-    link.className = 'store-price-item';
-    if (typeof deal.price === 'number' && deal.price <= minPrice) {
-      link.classList.add('best-offer');
+  for (const offer of filteredOffers) {
+    const isBest = offer.price === lowestPrice && offer.price > 0;
+
+    const item = document.createElement('a');
+    item.className = 'store-offer-item';
+    if (isBest) {
+      item.classList.add('best-offer');
     }
-    link.href = deal.url || '#';
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
+    item.href = offer.url || '#';
+    item.target = '_blank';
+    item.rel = 'noopener noreferrer';
 
-    const left = document.createElement('div');
-    left.className = 'store-item-left';
+    const leftCol = document.createElement('div');
+    leftCol.className = 'store-offer-left';
 
-    const nameRow = document.createElement('div');
-    nameRow.className = 'store-name-row';
+    const shopRow = document.createElement('div');
+    shopRow.className = 'store-shop-row';
 
-    const nameEl = document.createElement('span');
-    nameEl.className = 'store-name';
-    nameEl.textContent = deal.shopName || '공식 스토어';
-    nameRow.appendChild(nameEl);
+    const shopNameEl = document.createElement('span');
+    shopNameEl.className = 'store-shop-name';
+    shopNameEl.textContent = offer.shopName;
+    shopRow.appendChild(shopNameEl);
 
-    if (typeof deal.price === 'number' && deal.price <= minPrice) {
-      const bestTag = document.createElement('span');
-      bestTag.className = 'store-tag lowest-tag';
-      bestTag.textContent = '현재 최저가';
-      nameRow.appendChild(bestTag);
-    }
-
-    const drmList = Array.isArray(deal.drm) ? deal.drm : (deal.drm ? [String(deal.drm)] : []);
-    for (const drmName of drmList) {
-      const drmTag = document.createElement('span');
-      drmTag.className = 'store-tag';
-      if (String(drmName).toLowerCase().includes('steam')) {
-        drmTag.classList.add('steam-key');
-        drmTag.textContent = 'Steam 키';
-      } else {
-        drmTag.textContent = String(drmName);
-      }
-      nameRow.appendChild(drmTag);
+    if (isBest) {
+      const bestBadge = document.createElement('span');
+      bestBadge.className = 'store-best-badge';
+      bestBadge.textContent = '최저가';
+      shopRow.appendChild(bestBadge);
     }
 
-    left.appendChild(nameRow);
-
-    if (deal.voucher) {
-      const voucherEl = document.createElement('div');
-      voucherEl.className = 'store-voucher-text';
-      voucherEl.textContent = `할인 코드: ${deal.voucher}`;
-      left.appendChild(voucherEl);
+    if (!offer.isSteam && offer.isSteamKey) {
+      const steamKeyBadge = document.createElement('span');
+      steamKeyBadge.className = 'store-steam-badge';
+      steamKeyBadge.textContent = 'Steam 키';
+      shopRow.appendChild(steamKeyBadge);
     }
 
-    const right = document.createElement('div');
-    right.className = 'store-item-right';
+    leftCol.appendChild(shopRow);
 
-    if (typeof deal.cut === 'number' && deal.cut > 0) {
+    const metaRow = document.createElement('div');
+    metaRow.className = 'store-meta-row';
+
+    const drmText = offer.drmNames && offer.drmNames.length > 0
+      ? `DRM: ${offer.drmNames.join(', ')}`
+      : (offer.isSteam ? 'DRM: Steam' : '공식 디지털 코드');
+
+    const drmSpan = document.createElement('span');
+    drmSpan.textContent = drmText;
+    metaRow.appendChild(drmSpan);
+
+    if (offer.voucher) {
+      const voucherTag = document.createElement('span');
+      voucherTag.className = 'store-voucher-tag';
+      voucherTag.textContent = `쿠폰: ${offer.voucher}`;
+      metaRow.appendChild(voucherTag);
+    }
+
+    leftCol.appendChild(metaRow);
+    item.appendChild(leftCol);
+
+    const rightCol = document.createElement('div');
+    rightCol.className = 'store-offer-right';
+
+    if (offer.cut > 0) {
       const cutBadge = document.createElement('span');
-      cutBadge.className = 'store-cut-badge';
-      cutBadge.textContent = `-${deal.cut}%`;
-      right.appendChild(cutBadge);
+      cutBadge.className = 'store-offer-cut';
+      cutBadge.textContent = `-${offer.cut}%`;
+      rightCol.appendChild(cutBadge);
     }
 
-    const priceEl = document.createElement('span');
-    priceEl.className = 'store-final-price';
-    priceEl.textContent = formatPrice(deal.price, deal.currency || currentStorePricesState.currency || 'KRW');
-    right.appendChild(priceEl);
+    const pricesBox = document.createElement('div');
+    pricesBox.className = 'store-offer-prices';
 
-    link.appendChild(left);
-    link.appendChild(right);
-    storePricesList.appendChild(link);
+    if (offer.regular > offer.price) {
+      const regSpan = document.createElement('span');
+      regSpan.className = 'store-offer-regular';
+      regSpan.textContent = formatPrice(offer.regular, offer.currency);
+      pricesBox.appendChild(regSpan);
+    }
+
+    const finalSpan = document.createElement('span');
+    finalSpan.className = 'store-offer-final';
+    finalSpan.textContent = offer.price === 0 ? '무료' : formatPrice(offer.price, offer.currency);
+    pricesBox.appendChild(finalSpan);
+
+    rightCol.appendChild(pricesBox);
+    item.appendChild(rightCol);
+    storePricesList.appendChild(item);
   }
 }
 
-// 사이드 패널용 타 공식 스토어 가격 비교 비동기 로드
+// 사이드 패널용 타 공식 스토어 실시간 가격 비교 비동기 로드
 async function loadStorePricesForPanel(game, gameKey) {
-  currentStorePricesState = null;
-  storePricesList.textContent = '';
+  currentStoreOffersState = null;
+  storeOffersCountLabel.textContent = '';
+  storePricesRegionNote.classList.add('hidden');
   storePricesEmpty.classList.add('hidden');
+  storePricesList.textContent = '';
+
+  if (game.isFree) {
+    storePricesLoading.classList.add('hidden');
+    storePricesEmpty.textContent = '무료 플레이 게임입니다.';
+    storePricesEmpty.classList.remove('hidden');
+    return;
+  }
 
   if (!game.itadId && !game.appId) {
     storePricesLoading.classList.add('hidden');
@@ -838,18 +834,27 @@ async function loadStorePricesForPanel(game, gameKey) {
     storePricesLoading.classList.add('hidden');
 
     if (!response || !response.ok) {
-      throw new Error(response?.error || '스토어 가격 정보를 불러오지 못했습니다.');
+      if (response?.code === 'MISSING_API_KEY') {
+        storePricesEmpty.textContent = 'ITAD API 키를 설정하면 Fanatical, Humble Store 등 타 공식 스토어 가격을 함께 비교할 수 있습니다.';
+        storePricesEmpty.classList.remove('hidden');
+        return;
+      }
+      throw new Error(response?.error || '스토어 가격 비교 정보를 불러오지 못했습니다.');
     }
 
-    const data = response.data || {};
-    const rawDeals = Array.isArray(data.deals)
-      ? data.deals
-      : (Array.isArray(data.prices) ? data.prices : []);
+    const result = response.data;
+    if (!result.found || !Array.isArray(result.offers) || result.offers.length === 0) {
+      storePricesEmpty.textContent = '현재 비교 가능한 공식 스토어 가격 데이터가 없습니다.';
+      storePricesEmpty.classList.remove('hidden');
+      return;
+    }
 
-    currentStorePricesState = {
-      currency: data.currency || 'KRW',
-      deals: rawDeals
-    };
+    if (result.regionFallback) {
+      storePricesRegionNote.textContent = `한국(KR) 스토어 가격 데이터가 없어 ${result.country} 기준(USD) 공식 스토어 가격을 표시합니다.`;
+      storePricesRegionNote.classList.remove('hidden');
+    }
+
+    currentStoreOffersState = result;
     renderStorePricesList();
   } catch (error) {
     if (selectedGameKey !== gameKey) {
@@ -858,6 +863,42 @@ async function loadStorePricesForPanel(game, gameKey) {
     storePricesLoading.classList.add('hidden');
     storePricesEmpty.textContent = `스토어 가격 비교 조회 실패: ${error.message}`;
     storePricesEmpty.classList.remove('hidden');
+  }
+}
+
+// 지원 언어 상세 표 렌더링 보조 함수
+function renderLanguageSupportSection(details) {
+  const koSupport = details.koreanSupport || {
+    status: 'unknown',
+    interface: false,
+    audio: false,
+    subtitles: false
+  };
+
+  const applyCellState = (cellEl, isSupported) => {
+    cellEl.classList.remove('supported', 'unsupported');
+    if (isSupported) {
+      cellEl.textContent = '✓';
+      cellEl.classList.add('supported');
+    } else {
+      cellEl.textContent = '-';
+      cellEl.classList.add('unsupported');
+    }
+  };
+
+  applyCellState(koInterfaceCell, Boolean(koSupport.interface));
+  applyCellState(koAudioCell, Boolean(koSupport.audio));
+  applyCellState(koSubtitlesCell, Boolean(koSupport.subtitles));
+
+  const langList = Array.isArray(details.supportedLanguages) ? details.supportedLanguages : [];
+  if (langList.length > 0) {
+    const formattedList = langList.map((lang) => (lang.hasAudio ? `${lang.name}*` : lang.name));
+    allLanguagesText.textContent = `전체 지원 언어: ${formattedList.join(', ')}`;
+    const hasAnyAudio = langList.some((lang) => lang.hasAudio);
+    audioFootnoteText.classList.toggle('hidden', !hasAnyAudio);
+  } else {
+    allLanguagesText.textContent = '전체 지원 언어 목록이 등록되지 않았습니다.';
+    audioFootnoteText.classList.add('hidden');
   }
 }
 
@@ -1000,83 +1041,16 @@ function renderDlcList(details) {
   }
 }
 
-// 한국어 지원 배지 및 지원 언어 상세 표 렌더링
-function renderKoreanLanguageInfo(details) {
-  let koInfo = details.koreanSupport && typeof details.koreanSupport === 'object'
-    ? details.koreanSupport
-    : null;
-
-  let allLangSummary = typeof details.supportedLanguagesText === 'string'
-    ? details.supportedLanguagesText
-    : (typeof details.supportedLanguages === 'string' ? details.supportedLanguages : '');
-
-  if (!koInfo || allLangSummary.includes('<')) {
-    const parsed = parseSupportedLanguagesRaw(allLangSummary);
-    if (!koInfo) {
-      koInfo = parsed.korean;
-    }
-    if (parsed.cleanSummary) {
-      allLangSummary = parsed.cleanSummary;
-    }
-  }
-
-  if (details.appId && koInfo) {
-    resolvedKoreanSupportByAppId.set(Number(details.appId), koInfo);
-  }
-
-  metaKoreanBadge.classList.remove('full', 'sub', 'none', 'hidden');
-
-  if (koInfo && koInfo.supported) {
-    if (koInfo.audio) {
-      metaKoreanBadge.textContent = '한국어 음성·자막';
-      metaKoreanBadge.classList.add('full');
-      koreanSupportHeadline.textContent = '(한국어 음성 및 자막 지원)';
-    } else {
-      metaKoreanBadge.textContent = '한글 지원';
-      metaKoreanBadge.classList.add('sub');
-      koreanSupportHeadline.textContent = '(한국어 인터페이스·자막 지원)';
-    }
-  } else {
-    metaKoreanBadge.textContent = '한국어 미지원';
-    metaKoreanBadge.classList.add('none');
-    koreanSupportHeadline.textContent = '(한국어 공식 미지원)';
-  }
-
-  const setCell = (cellEl, flag) => {
-    cellEl.classList.remove('lang-supported', 'lang-unsupported');
-    if (flag) {
-      cellEl.textContent = '지원';
-      cellEl.classList.add('lang-supported');
-    } else {
-      cellEl.textContent = '-';
-      cellEl.classList.add('lang-unsupported');
-    }
-  };
-
-  setCell(koInterfaceCell, Boolean(koInfo?.interface));
-  setCell(koAudioCell, Boolean(koInfo?.audio));
-  setCell(koSubtitlesCell, Boolean(koInfo?.subtitles));
-
-  if (allLangSummary) {
-    allLanguagesText.textContent = `전체 지원 언어: ${allLangSummary}`;
-    allLanguagesText.classList.remove('hidden');
-  } else {
-    allLanguagesText.textContent = '';
-    allLanguagesText.classList.add('hidden');
-  }
-
-  languagesSection.classList.remove('hidden');
-}
-
-// 사이드 패널 내 게임 상세 정보 반영
+// 사이드 패널 내 게임 상세 정보(설명, 장르, 태그, 한글 지원 상세, 메타크리틱, 사양, 출시일, 스크린샷, DLC) 반영
 function renderGameDetailsInPanel(details) {
-  // 1. 상단 공통 메타 요약 (출시일, 한국어 지원 배지, 메타크리틱 점수, 장르 + 사용자 태그)
   const releaseText = details.releaseDate
     ? `출시일: ${details.releaseDate}${details.comingSoon ? ' (출시 예정)' : ''}`
     : '출시일: 미정';
   metaReleaseDate.textContent = releaseText;
 
-  renderKoreanLanguageInfo(details);
+  if (details.koreanSupport) {
+    updateKoreanBadgeUI(details.koreanSupport);
+  }
 
   if (details.metacritic && typeof details.metacritic.score === 'number') {
     const score = details.metacritic.score;
@@ -1114,7 +1088,6 @@ function renderGameDetailsInPanel(details) {
 
   panelQuickMeta.classList.remove('hidden');
 
-  // 2. 스크린샷 갤러리
   screenshotsStrip.textContent = '';
   activeScreenshots = Array.isArray(details.screenshots) ? details.screenshots : [];
 
@@ -1143,7 +1116,6 @@ function renderGameDetailsInPanel(details) {
     screenshotsSection.classList.add('hidden');
   }
 
-  // 3. 요약 설명 및 상세 설명
   const shortLines = extractCleanParagraphsFromHtml(details.shortDescription);
   detailShortDesc.textContent = shortLines.length > 0
     ? shortLines.join(' ')
@@ -1171,7 +1143,8 @@ function renderGameDetailsInPanel(details) {
     detailLongDescWrap.classList.add('hidden');
   }
 
-  // 4. 지원 기능(카테고리)
+  renderLanguageSupportSection(details);
+
   detailCategoriesList.textContent = '';
   const categories = Array.isArray(details.categories) ? details.categories : [];
   if (categories.length > 0) {
@@ -1186,7 +1159,6 @@ function renderGameDetailsInPanel(details) {
     categoriesSection.classList.add('hidden');
   }
 
-  // 5. 시스템 요구사항 및 DLC 목록
   renderSystemRequirements(details);
   renderDlcList(details);
 
@@ -1197,8 +1169,6 @@ function renderGameDetailsInPanel(details) {
 
 // 사이드 패널용 상세 정보 비동기 로드
 async function loadAppDetailsForPanel(game, gameKey) {
-  panelQuickMeta.classList.add('hidden');
-  languagesSection.classList.add('hidden');
   detailsContentBody.classList.add('hidden');
   detailsErrorState.classList.add('hidden');
 
@@ -1338,11 +1308,12 @@ async function loadPriceHistoryForPanel(game, gameKey) {
   }
 }
 
-// 사이드 패널 열기 (가격 이력 + 공식 스토어 비교 + 게임 상세 정보 병렬 조회)
+// 사이드 패널 열기 (가격 이력 + 타 공식 스토어 가격 비교 + 게임 상세 정보 병렬 조회)
 function openSidePanelForGame(game) {
   const gameKey = getGameUniqueKey(game);
   selectedGameKey = gameKey;
   currentHistoryState = null;
+  currentStoreOffersState = null;
   updateSelectedCardUI(gameKey);
 
   layoutWrapper.classList.add('panel-open');
@@ -1363,6 +1334,19 @@ function openSidePanelForGame(game) {
   }
 
   updateGuideLinksForGame(game);
+
+  // 목록에서 미리 확보된 한국어 지원 배지가 있으면 즉시 선표시
+  metaReleaseDate.textContent = '출시일: 조회 중...';
+  metaMetacriticBadge.classList.add('hidden');
+  metaTagsContainer.textContent = '';
+  if (game.koreanSupport && game.koreanSupport.status !== 'unknown') {
+    updateKoreanBadgeUI(game.koreanSupport);
+    panelQuickMeta.classList.remove('hidden');
+  } else {
+    metaKoreanBadge.classList.add('hidden');
+    panelQuickMeta.classList.add('hidden');
+  }
+
   steamStoreLink.href = game.storeUrl;
 
   if (isFree) {
@@ -1715,10 +1699,16 @@ function applyFilterAndSort() {
 
   // 1. Steam 서버 검색 모드 렌더링
   if (isSteamSearchMode) {
-    const sorted = sortGameList(steamSearchItems, sortType);
+    let filtered = [...steamSearchItems];
+    if (koreanOnly) {
+      filtered = filtered.filter((game) => isKoreanSupportedGame(game));
+    }
+    const sorted = sortGameList(filtered, sortType);
 
     if (sorted.length === 0) {
-      emptySearchText.textContent = `Steam 상점에서 "${steamSearchQuery}"에 해당하는 게임을 찾지 못했습니다.`;
+      emptySearchText.textContent = koreanOnly
+        ? `"${steamSearchQuery}" 검색 결과 중 한국어를 지원하는 게임이 없습니다.`
+        : `Steam 상점에서 "${steamSearchQuery}"에 해당하는 게임을 찾지 못했습니다.`;
       emptySteamSearchBtn.classList.add('hidden');
       emptySearchBox.classList.remove('hidden');
       gameCountText.textContent = 'Steam 전체 검색 결과 0개';
@@ -1732,7 +1722,9 @@ function applyFilterAndSort() {
       fragment.appendChild(createGameCard(game));
     }
     gamesGrid.appendChild(fragment);
-    gameCountText.textContent = `Steam 전체 검색 결과 ${sorted.length}개${steamSearchTotal > sorted.length ? ` (전체 일치 ${steamSearchTotal}건 중 상위 결과)` : ''}`;
+    gameCountText.textContent = koreanOnly
+      ? `Steam 검색 결과 ${steamSearchItems.length}개 중 한국어 지원 ${sorted.length}개 표시`
+      : `Steam 전체 검색 결과 ${sorted.length}개${steamSearchTotal > sorted.length ? ` (전체 일치 ${steamSearchTotal}건 중 상위 결과)` : ''}`;
     updateLoadMoreUI();
     return;
   }
@@ -1742,11 +1734,11 @@ function applyFilterAndSort() {
     const saleOnly = chartSaleOnlyCheckbox.checked;
     let filtered = [...popularChartItems];
 
+    if (koreanOnly) {
+      filtered = filtered.filter((game) => isKoreanSupportedGame(game));
+    }
     if (saleOnly) {
       filtered = filtered.filter((game) => game.discountPercent > 0);
-    }
-    if (koreanOnly) {
-      filtered = filtered.filter((game) => isKoreanSupportedItem(game));
     }
     if (hasKeyword) {
       filtered = filtered.filter((game) => matchesGameQuery(game, expandedSearch));
@@ -1763,8 +1755,8 @@ function applyFilterAndSort() {
 
     if (sorted.length === 0) {
       emptySearchText.textContent = hasKeyword
-        ? `동시 접속자 차트 TOP ${popularChartItems.length}에 "${rawQuery.trim()}"이(가) 없습니다. Steam 전체에서 직접 검색할 수 있습니다.`
-        : '선택한 필터 조건(할인/한국어 지원)과 일치하는 인기 차트 게임이 없습니다.';
+        ? `동시 접속자 차트 TOP ${popularChartItems.length}에 조건과 일치하는 "${rawQuery.trim()}" 게임이 없습니다. Steam 전체에서 직접 검색할 수 있습니다.`
+        : '현재 필터 조건(한국어 지원 / 할인 중)과 일치하는 인기 차트 게임이 없습니다.';
       emptySteamSearchBtn.classList.toggle('hidden', !hasKeyword);
       emptySearchBox.classList.remove('hidden');
       gameCountText.textContent = `동시 접속자 차트 ${popularChartItems.length}개 중 0개 표시`;
@@ -1801,11 +1793,11 @@ function applyFilterAndSort() {
     const saleOnly = chartSaleOnlyCheckbox.checked;
 
     let filtered = [...sourceItems];
+    if (koreanOnly) {
+      filtered = filtered.filter((game) => isKoreanSupportedGame(game));
+    }
     if (saleOnly) {
       filtered = filtered.filter((game) => game.discountPercent > 0);
-    }
-    if (koreanOnly) {
-      filtered = filtered.filter((game) => isKoreanSupportedItem(game));
     }
     if (hasKeyword) {
       filtered = filtered.filter((game) => matchesGameQuery(game, expandedSearch));
@@ -1822,8 +1814,8 @@ function applyFilterAndSort() {
 
     if (sorted.length === 0) {
       emptySearchText.textContent = hasKeyword
-        ? `${regionLabel} 주간 판매 순위 TOP ${sourceItems.length}에 "${rawQuery.trim()}"이(가) 없습니다. Steam 전체에서 직접 검색할 수 있습니다.`
-        : `선택한 필터 조건(할인/한국어 지원)과 일치하는 ${regionLabel} 주간 판매 순위 게임이 없습니다.`;
+        ? `${regionLabel} 주간 판매 순위 TOP ${sourceItems.length}에 조건과 일치하는 "${rawQuery.trim()}" 게임이 없습니다. Steam 전체에서 직접 검색할 수 있습니다.`
+        : `현재 필터 조건(한국어 지원 / 할인 중)과 일치하는 ${regionLabel} 주간 판매 순위 게임이 없습니다.`;
       emptySteamSearchBtn.classList.toggle('hidden', !hasKeyword);
       emptySearchBox.classList.remove('hidden');
       gameCountText.textContent = `${regionLabel} 주간 판매 순위 ${sourceItems.length}개 중 0개 표시`;
@@ -1857,7 +1849,7 @@ function applyFilterAndSort() {
   // 4. 기본 할인 목록 탭 렌더링
   let filtered = [...allSalesItems];
   if (koreanOnly) {
-    filtered = filtered.filter((game) => isKoreanSupportedItem(game));
+    filtered = filtered.filter((game) => isKoreanSupportedGame(game));
   }
   if (hasKeyword) {
     filtered = filtered.filter((game) => matchesGameQuery(game, expandedSearch));
@@ -1874,8 +1866,8 @@ function applyFilterAndSort() {
 
   if (sorted.length === 0) {
     emptySearchText.textContent = hasKeyword
-      ? `현재 불러온 ${allSalesItems.length}개 목록에 "${rawQuery.trim()}"이(가) 없습니다. Steam 전체에서 직접 검색할 수 있습니다.`
-      : `현재 불러온 ${allSalesItems.length}개 할인 목록 중 한국어 지원 게임이 없습니다.`;
+      ? `현재 불러온 ${allSalesItems.length}개 목록에 조건과 일치하는 "${rawQuery.trim()}" 게임이 없습니다. Steam 전체에서 직접 검색할 수 있습니다.`
+      : `현재 불러온 ${allSalesItems.length}개 목록 중 한국어를 지원하는 게임이 없습니다. 하단 '더 보기'로 목록을 확장하거나 필터를 해제해 보세요.`;
     emptySteamSearchBtn.classList.toggle('hidden', !hasKeyword);
     emptySearchBox.classList.remove('hidden');
     gameCountText.textContent = `불러온 ${allSalesItems.length}개 중 0개 표시`;
@@ -1892,7 +1884,7 @@ function applyFilterAndSort() {
   gamesGrid.appendChild(fragment);
 
   if (hasKeyword || koreanOnly) {
-    gameCountText.textContent = `불러온 ${allSalesItems.length}개 중 ${sorted.length}개 표시`;
+    gameCountText.textContent = `불러온 ${allSalesItems.length}개 중 ${sorted.length}개 표시${koreanOnly ? ' (한국어 지원)' : ''}`;
   } else {
     gameCountText.textContent = `할인 중인 게임 ${allSalesItems.length}개 표시${hasMore ? ' (추가 목록 있음)' : ''}`;
   }
@@ -1906,8 +1898,8 @@ function applyFilterAndSort() {
 
 // 필터 및 검색 초기화
 function resetSearchFilter() {
-  chartSaleOnlyCheckbox.checked = false;
   koreanOnlyCheckbox.checked = false;
+  chartSaleOnlyCheckbox.checked = false;
   exitSteamSearchMode(true);
   searchInput.focus();
 }
@@ -2164,9 +2156,8 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
 tabSalesBtn.addEventListener('click', () => switchTab('sales'));
 tabPopularBtn.addEventListener('click', () => switchTab('popular'));
 tabTopSellersBtn.addEventListener('click', () => switchTab('top-sellers'));
-chartSaleOnlyCheckbox.addEventListener('change', applyFilterAndSort);
 koreanOnlyCheckbox.addEventListener('change', applyFilterAndSort);
-steamKeyOnlyCheckbox.addEventListener('change', renderStorePricesList);
+chartSaleOnlyCheckbox.addEventListener('change', applyFilterAndSort);
 
 topSellersRegionSelect.addEventListener('change', () => {
   const nextRegion = topSellersRegionSelect.value === 'GLOBAL' ? 'GLOBAL' : 'KR';
@@ -2179,9 +2170,10 @@ topSellersRegionSelect.addEventListener('change', () => {
   }
 });
 
-// 사이드 패널 하위 탭 전환 이벤트
+// 사이드 패널 하위 탭 전환 및 스토어 DRM 필터 이벤트
 panelSubtabChartBtn.addEventListener('click', () => switchPanelSubtab('chart'));
 panelSubtabDetailsBtn.addEventListener('click', () => switchPanelSubtab('details'));
+steamDrmOnlyCheckbox.addEventListener('change', renderStorePricesList);
 
 // 기간 선택 버튼 클릭 이벤트
 periodButtons.forEach((btn) => {

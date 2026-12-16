@@ -7,7 +7,7 @@ const STORAGE_KEYS = {
   TOP_SELLERS_CACHE: 'steamWeeklyTopSellersCache_v2',
   APP_DETAILS_CACHE: 'steamAppDetailsCache_v4',
   TAG_LIST_CACHE: 'steamKoreanTagListCache_v3',
-  STORE_PRICES_CACHE: 'itadStorePricesCache_v1',
+  STORE_PRICES_CACHE: 'itadStorePricesCache_v2',
   ITAD_ID_MAP: 'itadIdMapCache',
   PRICE_HISTORY_CACHE: 'itadPriceHistoryCache_v2'
 };
@@ -1618,6 +1618,7 @@ async function handleGetStorePrices({ itadId = null, appId = null, forceRefresh 
       itadId: null,
       country: 'KR',
       regionFallback: false,
+      hasMixedCurrencies: false,
       offers: [],
       savedAt: Date.now()
     };
@@ -1637,14 +1638,24 @@ async function handleGetStorePrices({ itadId = null, appId = null, forceRefresh 
 
   let country = 'KR';
   let regionFallback = false;
+  let hasMixedCurrencies = false;
   let offers = await requestItadStorePrices(resolvedItadId, apiKey, 'KR');
 
-  if (offers.length === 0) {
+  // 한국(KR) 스토어 목록에 Steam 외 공식 판매처가 없으면 해외(US) 공식 스토어 가격을 함께 조회해 병합
+  const hasNonSteamInKr = offers.some((offer) => !offer.isSteam);
+  if (!hasNonSteamInKr) {
     const usOffers = await requestItadStorePrices(resolvedItadId, apiKey, 'US');
-    if (usOffers.length > 0) {
+    if (offers.length === 0 && usOffers.length > 0) {
       offers = usOffers;
       country = 'US';
       regionFallback = true;
+    } else if (offers.length > 0) {
+      const nonSteamUsOffers = usOffers.filter((offer) => !offer.isSteam);
+      if (nonSteamUsOffers.length > 0) {
+        offers = [...offers, ...nonSteamUsOffers];
+        regionFallback = true;
+        hasMixedCurrencies = true;
+      }
     }
   }
 
@@ -1653,6 +1664,7 @@ async function handleGetStorePrices({ itadId = null, appId = null, forceRefresh 
     itadId: resolvedItadId,
     country,
     regionFallback,
+    hasMixedCurrencies,
     offers,
     savedAt: now
   };
